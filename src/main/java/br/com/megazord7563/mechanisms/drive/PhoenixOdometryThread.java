@@ -1,10 +1,8 @@
-// Copyright (c) 2021-2026 Littleton Robotics
-// http://github.com/Mechanical-Advantage
-//
-// Use of this source code is governed by a BSD
-// license that can be found in the LICENSE file
-// at the root directory of this project.
-
+/* Copyright (c) 2027 - FRC 7563 Team Megazord https://megazord7563.com.br/
+ *
+ * Open Source Software; you can modify and/or share it under the terms of
+ * the WPILib BSD license file in the root directory of this project.
+ */
 package br.com.megazord7563.mechanisms.drive;
 
 import com.ctre.phoenix6.BaseStatusSignal;

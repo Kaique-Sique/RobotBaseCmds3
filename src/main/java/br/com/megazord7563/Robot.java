@@ -25,5 +25,7 @@ public class Robot extends LoggedOpModeRobot {
   @Override
   public void robotPeriodic() {
     Scheduler.getDefault().run();
+    Systems.getInstance().run();
+    RobotState.getInstance().log();
   }
 }

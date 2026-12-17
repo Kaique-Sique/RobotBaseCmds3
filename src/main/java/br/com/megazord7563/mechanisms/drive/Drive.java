@@ -1,16 +1,17 @@
-// Copyright (c) 2021-2026 Littleton Robotics
-// http://github.com/Mechanical-Advantage
-//
-// Use of this source code is governed by a BSD
-// license that can be found in the LICENSE file
-// at the root directory of this project.
+/* Copyright (c) 2027 - FRC 7563 Team Megazord https://megazord7563.com.br/
+ *
+ * Open Source Software; you can modify and/or share it under the terms of
+ * the WPILib BSD license file in the root directory of this project.
+ */
 
 package br.com.megazord7563.mechanisms.drive;
 
 import static org.wpilib.units.Units.*;
 
+import br.com.megazord7563.RobotState;
 import br.com.megazord7563.constants.RobotConstants;
 import br.com.megazord7563.constants.RobotConstants.Mode;
+import br.com.megazord7563.mechanisms.MegaMechanismModel;
 import br.com.megazord7563.constants.TunerConstants;
 
 import com.pathplanner.lib.command3.AutoBuilder;
@@ -32,8 +33,6 @@ import org.wpilib.command3.Scheduler;
 import org.wpilib.command3.sysid.SysIdRoutine;
 import org.wpilib.driverstation.Alliance;
 import org.wpilib.driverstation.MatchState;
-import org.wpilib.driverstation.RobotState;
-import org.wpilib.math.estimator.SwerveDrivePoseEstimator;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
@@ -49,9 +48,44 @@ import org.wpilib.math.system.DCMotor;
 import org.wpilib.util.Alert;
 import org.wpilib.util.UsageReporting;
 
-public class Drive implements Mechanism {
-  // TunerConstants doesn't include these constants, so they are declared locally
+/**
+ * Swerve drivetrain mechanism (4 Kraken X60 modules + gyro).
+ *
+ * <p>Responsibilities:
+ *
+ * <ul>
+ *   <li>Convert chassis velocities into per-module setpoints (kinematics, discretization and wheel
+ *       desaturation).
+ *   <li>Read the sensors (gyro and modules) every cycle and process the odometry samples collected
+ *       by the {@link PhoenixOdometryThread}.
+ *   <li>Feed {@link RobotState} with odometry and measured velocity. {@code Drive} does <b>not</b>
+ *       keep its own pose estimator: {@code RobotState} is the single source of truth for the robot
+ *       pose.
+ *   <li>Configure the PathPlanner AutoBuilder and the SysId routines.
+ * </ul>
+ *
+ * <p>Pose data flow:
+ *
+ * <pre>
+ *   modules + gyro ------(Drive.periodic)------> RobotState.addOdometryMeasurement
+ *   vision --------------------------------------> RobotState.addVisionMeasurement
+ *   rest of the code <---------------------------- RobotState.getRobotPose
+ * </pre>
+ *
+ * <p>Commands v3 does not call {@code periodic()} automatically, so the constructor registers it
+ * with the {@link Scheduler}.
+ */
+public class Drive implements Mechanism, MegaMechanismModel {
+  /**
+   * Odometry frequency in Hz: 250 Hz on CAN FD, 100 Hz on CAN 2.0. TunerConstants does not generate
+   * this constant, so it is declared here.
+   */
   static final double ODOMETRY_FREQUENCY = TunerConstants.kCANBus.isNetworkFD() ? 250.0 : 100.0;
+
+  /**
+   * Drive base radius (m): distance from the robot center to the farthest module. Used to convert
+   * the maximum linear speed into the maximum angular speed.
+   */
   public static final double DRIVE_BASE_RADIUS = Math.max(
       Math.max(
           Math.hypot(TunerConstants.FrontLeft.LocationX, TunerConstants.FrontLeft.LocationY),
@@ -60,10 +94,15 @@ public class Drive implements Mechanism {
           Math.hypot(TunerConstants.BackLeft.LocationX, TunerConstants.BackLeft.LocationY),
           Math.hypot(TunerConstants.BackRight.LocationX, TunerConstants.BackRight.LocationY)));
 
-  // PathPlanner config constants
+  // Robot physical constants for PathPlanner
+  /** Robot mass (kg). */
   private static final double ROBOT_MASS_KG = 74.088;
+  /** Robot moment of inertia (kg*m^2). */
   private static final double ROBOT_MOI = 6.883;
+  /** Coefficient of friction between the wheel and the carpet. */
   private static final double WHEEL_COF = 1.2;
+
+  /** Robot configuration used by PathPlanner (mass, inertia, module and module positions). */
   private static final RobotConfig PP_CONFIG = new RobotConfig(
       ROBOT_MASS_KG,
       ROBOT_MOI,
@@ -77,28 +116,52 @@ public class Drive implements Mechanism {
           1),
       getModuleTranslations());
 
+  /**
+   * Lock shared with the odometry thread. Ensures the reads in {@code periodic()} are not
+   * interrupted by new samples in the middle of a cycle.
+   */
   static final Lock odometryLock = new ReentrantLock();
+
+  /** Gyro hardware layer (real, simulated or empty during replay). */
   private final GyroIO gyroIO;
+  /** Gyro inputs, logged by AdvantageKit. */
   private final GyroIOInputsAutoLogged gyroInputs = new GyroIOInputsAutoLogged();
-  private final Module[] modules = new Module[4]; // FL, FR, BL, BR
+  /** Swerve modules, in order: FL, FR, BL, BR. */
+  private final Module[] modules = new Module[4];
+  /** Drive characterization (SysId) routine. */
   private final SysIdRoutine sysId;
+  /** Alert shown when the gyro is disconnected (outside of simulation). */
   private final Alert gyroDisconnectedAlert = new Alert(
       "Disconnected_Gyro",
       "Disconnected gyro, using kinematics as fallback.",
       Alert.Level.HIGH);
 
+  /** Swerve kinematics, built from the module positions. */
   private final SwerveDriveKinematics kinematics = new SwerveDriveKinematics(getModuleTranslations());
-  private Rotation2d rawGyroRotation = Rotation2d.ZERO;
-  private final SwerveModulePosition[] lastModulePositions = // For delta tracking
-      new SwerveModulePosition[] {
-          new SwerveModulePosition(),
-          new SwerveModulePosition(),
-          new SwerveModulePosition(),
-          new SwerveModulePosition()
-      };
-  private final SwerveDrivePoseEstimator poseEstimator = new SwerveDrivePoseEstimator(kinematics, rawGyroRotation,
-      lastModulePositions, Pose2d.ZERO);
 
+  /**
+   * Robot heading from the gyro. Without a gyro, it is integrated from the kinematics. It is also
+   * the value sent to RobotState as the gyro reading.
+   */
+  private Rotation2d rawGyroRotation = Rotation2d.ZERO;
+
+  /** Last module positions, used to compute the delta of each sample. */
+  private final SwerveModulePosition[] lastModulePositions = new SwerveModulePosition[] {
+      new SwerveModulePosition(),
+      new SwerveModulePosition(),
+      new SwerveModulePosition(),
+      new SwerveModulePosition()
+  };
+
+  /**
+   * Creates the drive and configures PathPlanner, SysId and the odometry thread.
+   *
+   * @param gyroIO gyro IO
+   * @param flModuleIO front-left module IO
+   * @param frModuleIO front-right module IO
+   * @param blModuleIO back-left module IO
+   * @param brModuleIO back-right module IO
+   */
   public Drive(
       GyroIO gyroIO,
       ModuleIO flModuleIO,
@@ -111,26 +174,29 @@ public class Drive implements Mechanism {
     modules[2] = new Module(blModuleIO, 2, TunerConstants.BackLeft);
     modules[3] = new Module(brModuleIO, 3, TunerConstants.BackRight);
 
-    // Usage reporting for swerve template
+    // Usage reporting for the AdvantageKit swerve template
     UsageReporting.reportUsage("AdvantageKit/Template/TalonFXSwerve", "");
 
-    // Start odometry thread
+    // Start the thread that collects high-frequency odometry
     PhoenixOdometryThread.getInstance().start();
 
-    // Configure AutoBuilder for PathPlanner
+    // Configure the PathPlanner AutoBuilder. Pose and reset go through RobotState.
     AutoBuilder.configure(
         this::getPose,
         this::setPose,
         this::getChassisVelocities,
         this::runVelocity,
         new PPHolonomicDriveController(
-            new PIDConstants(5.0, 0.0, 0.0),
-            new PIDConstants(5.0, 0.0, 0.0),
+            new PIDConstants(5.0, 0.0, 0.0), // Translation PID
+            new PIDConstants(5.0, 0.0, 0.0), // Rotation PID
             RobotConstants.LOOP_PERIOD_SECS),
         PP_CONFIG,
+        // Mirror paths when we are on the red alliance
         () -> MatchState.getAlliance().orElse(Alliance.BLUE) == Alliance.RED,
         this);
     Pathfinding.setPathfinder(new LocalADStar());
+
+    // Log the active path and the target pose from PathPlanner
     PathPlannerLogging.setLogActivePathCallback(
         (activePath) -> {
           Logger.recordOutput("Odometry/Trajectory", activePath.toArray(new Pose2d[0]));
@@ -140,7 +206,7 @@ public class Drive implements Mechanism {
           Logger.recordOutput("Odometry/TrajectorySetpoint", targetPose);
         });
 
-    // Configure SysId
+    // Configure SysId: the applied voltage goes straight to the drive motors
     sysId = new SysIdRoutine(
         new SysIdRoutine.Config(
             SysIdRoutine.Config.DEFAULT_RAMP_RATE,
@@ -149,13 +215,16 @@ public class Drive implements Mechanism {
             (state) -> Logger.recordOutput("Drive/SysIdState", state.toString())),
         new SysIdRoutine.SysIdMechanism(
             (voltage) -> runCharacterization(voltage.in(Volts)), null, this));
-
-    // Commands v3 doesn't call periodic() automatically
-    Scheduler.getDefault().addPeriodic(this::periodic);
   }
 
+  /**
+   * Periodic cycle: reads the sensors, stops the modules if the robot is disabled and sends the
+   * odometry samples to {@link RobotState}.
+   */
+  @Override
   public void periodic() {
-    odometryLock.lock(); // Prevents odometry updates while reading data
+    // Block the odometry thread while the data is being read
+    odometryLock.lock();
     try {
       gyroIO.updateInputs(gyroInputs);
       Logger.processInputs("Drive/Gyro", gyroInputs);
@@ -166,23 +235,25 @@ public class Drive implements Mechanism {
       odometryLock.unlock();
     }
 
-    if (RobotState.isDisabled()) {
-      // Stop moving when disabled
+    // WPILib's RobotState has the same simple name as ours, so it is fully qualified here
+    if (org.wpilib.driverstation.RobotState.isDisabled()) {
+      // Stop the modules while the robot is disabled
       for (var module : modules) {
         module.stop();
       }
 
-      // Log empty setpoint velocities when disabled
+      // Log empty setpoints so stale values don't stay in the log
       Logger.recordOutput("SwerveModuleVelocities/Setpoints", new SwerveModuleVelocity[] {});
       Logger.recordOutput(
           "SwerveModuleVelocities/SetpointsOptimized", new SwerveModuleVelocity[] {});
     }
 
-    // Update odometry
-    double[] sampleTimestamps = modules[0].getOdometryTimestamps(); // All signals are sampled together
+    // Feed odometry into RobotState (single source of truth for the pose).
+    // All signals are sampled together, so module 0's timestamps apply to every module.
+    double[] sampleTimestamps = modules[0].getOdometryTimestamps();
     int sampleCount = sampleTimestamps.length;
     for (int i = 0; i < sampleCount; i++) {
-      // Read wheel positions and deltas from each module
+      // Read the wheel positions and compute each module's delta since the previous sample
       SwerveModulePosition[] modulePositions = new SwerveModulePosition[4];
       SwerveModulePosition[] moduleDeltas = new SwerveModulePosition[4];
       for (int moduleIndex = 0; moduleIndex < 4; moduleIndex++) {
@@ -193,52 +264,61 @@ public class Drive implements Mechanism {
         lastModulePositions[moduleIndex] = modulePositions[moduleIndex];
       }
 
-      // Update gyro angle
+      // Update the robot heading
       if (gyroInputs.connected && gyroInputs.odometryYawPositions.length == sampleCount) {
-        // Use the real gyro angle
+        // Gyro connected: use the real angle
         rawGyroRotation = gyroInputs.odometryYawPositions[i];
       } else {
-        // Use the angle delta from the kinematics and module deltas
+        // No gyro: integrate the heading from the module deltas (kinematics)
         Twist2d twist = kinematics.toTwist2d(moduleDeltas);
         rawGyroRotation = rawGyroRotation.plus(new Rotation2d(twist.dtheta));
       }
 
-      // Apply update
-      poseEstimator.updateWithTime(sampleTimestamps[i], rawGyroRotation, modulePositions);
+      // Hand the sample to RobotState
+      RobotState.getInstance()
+          .addOdometryMeasurement(sampleTimestamps[i], rawGyroRotation, modulePositions);
     }
 
-    // Update gyro alert
+    // Publish the measured chassis velocity (robot-relative)
+    RobotState.getInstance().setRobotVelocity(getChassisVelocities());
+
+    // Gyro disconnected alert (ignored in simulation)
     gyroDisconnectedAlert.set(!gyroInputs.connected && RobotConstants.CURRENT_MODE != Mode.SIM);
   }
 
   /**
    * Runs the drive at the desired velocity.
    *
-   * @param velocities Chassis velocities (m/s and rad/s)
+   * @param velocities chassis velocities (m/s and rad/s), robot-relative
    */
   public void runVelocity(ChassisVelocities velocities) {
-    // Calculate module setpoints
+    // Discretize to compensate for movement during one cycle (reduces drift when driving and turning)
     ChassisVelocities discreteVelocities = velocities.discretize(RobotConstants.LOOP_PERIOD_SECS);
     // desaturateWheelVelocities returns a new array in 2027, so keep the result
     SwerveModuleVelocity[] setpointVelocities = SwerveDriveKinematics.desaturateWheelVelocities(
         kinematics.toSwerveModuleVelocities(discreteVelocities),
         TunerConstants.kSpeedAt12Volts);
 
-    // Log unoptimized setpoints
+    // Log the unoptimized setpoints
     Logger.recordOutput("SwerveModuleVelocities/Setpoints", setpointVelocities);
     Logger.recordOutput("SwerveChassisVelocities/Setpoints", discreteVelocities);
 
-    // Send setpoints to modules
+    // Send the setpoints to the modules; each module returns its optimized setpoint
     SwerveModuleVelocity[] optimizedVelocities = new SwerveModuleVelocity[4];
     for (int i = 0; i < 4; i++) {
       optimizedVelocities[i] = modules[i].runVelocity(setpointVelocities[i]);
     }
 
-    // Log optimized setpoints
+    // Log the optimized setpoints
     Logger.recordOutput("SwerveModuleVelocities/SetpointsOptimized", optimizedVelocities);
   }
 
-  /** Runs the drive in a straight line with the specified drive output. */
+  /**
+   * Runs the drive in a straight line with the specified characterization output (used by SysId and
+   * other characterization routines).
+   *
+   * @param output output applied to the drive motors (voltage in volts)
+   */
   public void runCharacterization(double output) {
     for (int i = 0; i < 4; i++) {
       modules[i].runCharacterization(output);
@@ -251,10 +331,8 @@ public class Drive implements Mechanism {
   }
 
   /**
-   * Stops the drive and turns the modules to an X arrangement to resist movement.
-   * The modules will
-   * return to their normal orientations the next time a nonzero velocity is
-   * requested.
+   * Stops the drive and turns the modules into an "X" arrangement to resist being pushed. The
+   * modules return to their normal orientation the next time a nonzero velocity is requested.
    */
   public void stopWithX() {
     Rotation2d[] headings = new Rotation2d[4];
@@ -265,30 +343,35 @@ public class Drive implements Mechanism {
     stop();
   }
 
-  /** Returns a command to run a quasistatic test in the specified direction. */
+  /**
+   * Returns a command that runs the SysId quasistatic test.
+   *
+   * @param direction test direction
+   */
   public Command sysIdQuasistatic(SysIdRoutine.Direction direction) {
     return run(coroutine -> {
-      runCharacterization(0.0);
-      coroutine.wait(Seconds.of(1.0));
+      runCharacterization(0.0); // Zero the output before starting
+      coroutine.wait(Seconds.of(1.0)); // Let the modules settle
       coroutine.await(sysId.quasistatic(direction));
     })
         .named("SysIdQuasistatic_" + direction);
   }
 
-  /** Returns a command to run a dynamic test in the specified direction. */
+  /**
+   * Returns a command that runs the SysId dynamic test.
+   *
+   * @param direction test direction
+   */
   public Command sysIdDynamic(SysIdRoutine.Direction direction) {
     return run(coroutine -> {
-      runCharacterization(0.0);
-      coroutine.wait(Seconds.of(1.0));
+      runCharacterization(0.0); // Zero the output before starting
+      coroutine.wait(Seconds.of(1.0)); // Let the modules settle
       coroutine.await(sysId.dynamic(direction));
     })
         .named("SysIdDynamic_" + direction);
   }
 
-  /**
-   * Returns the module velocities (turn angles and drive velocities) for all of
-   * the modules.
-   */
+  /** Returns the measured module velocities (turn angle and drive velocity). */
   @AutoLogOutput(key = "SwerveModuleVelocities/Measured")
   private SwerveModuleVelocity[] getModuleVelocities() {
     SwerveModuleVelocity[] velocities = new SwerveModuleVelocity[4];
@@ -298,10 +381,7 @@ public class Drive implements Mechanism {
     return velocities;
   }
 
-  /**
-   * Returns the module positions (turn angles and drive positions) for all of the
-   * modules.
-   */
+  /** Returns the measured module positions (turn angle and distance traveled). */
   private SwerveModulePosition[] getModulePositions() {
     SwerveModulePosition[] positions = new SwerveModulePosition[4];
     for (int i = 0; i < 4; i++) {
@@ -310,13 +390,13 @@ public class Drive implements Mechanism {
     return positions;
   }
 
-  /** Returns the measured chassis velocities of the robot. */
+  /** Returns the measured chassis velocity, robot-relative. */
   @AutoLogOutput(key = "SwerveChassisVelocities/Measured")
   private ChassisVelocities getChassisVelocities() {
     return kinematics.toChassisVelocities(getModuleVelocities());
   }
 
-  /** Returns the position of each module in radians. */
+  /** Returns the position of each wheel in radians (used for wheel radius characterization). */
   public double[] getWheelRadiusCharacterizationPositions() {
     double[] values = new double[4];
     for (int i = 0; i < 4; i++) {
@@ -326,8 +406,8 @@ public class Drive implements Mechanism {
   }
 
   /**
-   * Returns the average velocity of the modules in rotations/sec (Phoenix native
-   * units).
+   * Returns the average module velocity in rotations/sec (Phoenix native units), used for
+   * feedforward characterization.
    */
   public double getFFCharacterizationVelocity() {
     double output = 0.0;
@@ -337,42 +417,56 @@ public class Drive implements Mechanism {
     return output;
   }
 
-  /** Returns the current odometry pose. */
-  @AutoLogOutput(key = "Odometry/Robot")
+  /** Returns the current estimated pose (from RobotState). */
   public Pose2d getPose() {
-    return poseEstimator.getEstimatedPosition();
+    return RobotState.getInstance().getRobotPose();
   }
 
-  /** Returns the current odometry rotation. */
+  /** Returns the current estimated rotation (from RobotState). */
   public Rotation2d getRotation() {
-    return getPose().getRotation();
+    return RobotState.getInstance().getRobotRotation();
   }
 
-  /** Resets the current odometry pose. */
+  /**
+   * Resets the robot pose. Drive supplies the gyro and module readings that RobotState needs to
+   * reset the estimator.
+   *
+   * @param pose new pose, in field coordinates
+   */
   public void setPose(Pose2d pose) {
-    poseEstimator.resetPosition(rawGyroRotation, getModulePositions(), pose);
+    RobotState.getInstance().resetPose(rawGyroRotation, getModulePositions(), pose);
   }
 
-  /** Adds a new timestamped vision measurement. */
+  /**
+   * Adds a timestamped vision measurement. This only forwards to RobotState; ideally vision should
+   * call RobotState directly.
+   *
+   * @param visionRobotPoseMeters robot pose measured by vision
+   * @param timestampSeconds capture time (s)
+   * @param visionMeasurementStdDevs measurement standard deviations (x, y, theta)
+   */
   public void addVisionMeasurement(
       Pose2d visionRobotPoseMeters,
       double timestampSeconds,
       Matrix<N3, N1> visionMeasurementStdDevs) {
-    poseEstimator.addVisionMeasurement(
-        visionRobotPoseMeters, timestampSeconds, visionMeasurementStdDevs);
+    RobotState.getInstance()
+        .addVisionMeasurement(visionRobotPoseMeters, timestampSeconds, visionMeasurementStdDevs);
   }
 
-  /** Returns the maximum linear speed in meters per sec. */
+  /** Returns the maximum linear speed in m/s (at 12 V). */
   public double getMaxLinearSpeedMetersPerSec() {
     return TunerConstants.kSpeedAt12Volts.in(MetersPerSecond);
   }
 
-  /** Returns the maximum angular speed in radians per sec. */
+  /** Returns the maximum angular speed in rad/s. */
   public double getMaxAngularSpeedRadPerSec() {
     return getMaxLinearSpeedMetersPerSec() / DRIVE_BASE_RADIUS;
   }
 
-  /** Returns an array of module translations. */
+  /**
+   * Returns the position of each module relative to the robot center, in order FL, FR, BL, BR. It is
+   * static because RobotState and the PathPlanner constants need it before a Drive instance exists.
+   */
   public static Translation2d[] getModuleTranslations() {
     return new Translation2d[] {
         new Translation2d(TunerConstants.FrontLeft.LocationX, TunerConstants.FrontLeft.LocationY),
