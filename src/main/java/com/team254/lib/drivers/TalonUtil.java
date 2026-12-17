@@ -46,7 +46,7 @@ public class TalonUtil {
     }
 
     public static boolean applyAndCheckConfiguration(TalonFX talon, TalonFXConfiguration config) {
-        boolean result = applyAndCheckConfiguration(talon, config, 2);
+        boolean result = applyAndCheckConfiguration(talon, config, 5);
         return result;
     }
 
