@@ -7,17 +7,16 @@
 
 package br.com.megazord7563.mechanisms.drive;
 
+import static org.wpilib.math.util.Units.radiansToRotations;
+import static org.wpilib.util.Alert.Level.HIGH;
+
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
-import com.team254.lib.geometry.Rotation2d;
-import static org.wpilib.util.Alert.Level.*;
-
-import br.com.megazord7563.subsystems.drive.ModuleIOInputsAutoLogged;
-
 import org.littletonrobotics.junction.Logger;
+import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.kinematics.SwerveModulePosition;
-import static org.wpilib.math.util.Units.*;
+import org.wpilib.math.kinematics.SwerveModuleVelocity;
 import org.wpilib.util.Alert;
 
 public class Module {
@@ -43,24 +42,24 @@ public class Module {
     this.constants = constants;
     driveDisconnectedAlert =
         new Alert(
-            "Disconnecte_DriveMotor_" + Integer.toString(index),
-            "Disconnected drive motor on module " + Integer.toString(index) + ".",
+            "Disconnected_DriveMotor_" + index,
+            "Disconnected drive motor on module " + index + ".",
             HIGH);
     turnDisconnectedAlert =
         new Alert(
-            "Disconnecte_TurnMotor_" + Integer.toString(index),
-            "Disconnected turn motor on module " + Integer.toString(index) + ".", 
+            "Disconnected_TurnMotor_" + index,
+            "Disconnected turn motor on module " + index + ".",
             HIGH);
     turnEncoderDisconnectedAlert =
         new Alert(
-            "Disconnecte_TurnEncoder_" + Integer.toString(index),
-            "Disconnected turn encoder on module " + Integer.toString(index) + ".",
+            "Disconnected_TurnEncoder_" + index,
+            "Disconnected turn encoder on module " + index + ".",
             HIGH);
   }
 
   public void periodic() {
     io.updateInputs(inputs);
-    Logger.processInputs("Drive/Module" + Integer.toString(index), inputs);
+    Logger.processInputs("Drive/Module" + index, inputs);
 
     // Calculate positions for odometry
     int sampleCount = inputs.odometryTimestamps.length; // All signals are sampled together
@@ -77,21 +76,23 @@ public class Module {
     turnEncoderDisconnectedAlert.set(!inputs.turnEncoderConnected);
   }
 
-  /** Runs the module with the specified setpoint state. Mutates the state to optimize it. */
-  public void runSetpoint(SwerveModuleVelocity moduleVelocitys) {
-    // Optimize velocity setpoint
-    state.optimize(getAngle());
-    state.cosineScale(inputs.turnPosition);
+  /** Runs the module with the specified setpoint velocity. Returns the optimized velocity. */
+  public SwerveModuleVelocity runVelocity(SwerveModuleVelocity velocity) {
+    // optimize and cosineScale return new objects, so keep the results
+    velocity = velocity.optimize(getAngle());
+    velocity = velocity.cosineScale(inputs.turnPosition);
 
     // Apply setpoints
-    io.setDriveVelocity(state.speedMetersPerSecond / constants.WheelRadius);
-    io.setTurnPosition(state.angle);
+    io.setDriveVelocity(velocity.velocity / constants.WheelRadius);
+    io.setTurnPosition(velocity.angle);
+
+    return velocity;
   }
 
   /** Runs the module with the specified output while controlling to zero degrees. */
   public void runCharacterization(double output) {
     io.setDriveOpenLoop(output);
-    io.setTurnPosition(Rotation2d.kZero);
+    io.setTurnPosition(Rotation2d.ZERO);
   }
 
   /** Disables all outputs to motors. */
@@ -120,9 +121,9 @@ public class Module {
     return new SwerveModulePosition(getPositionMeters(), getAngle());
   }
 
-  /** Returns the module state (turn angle and drive velocity). */
-  public SwerveModuleState getState() {
-    return new SwerveModuleState(getVelocityMetersPerSec(), getAngle());
+  /** Returns the module velocity (turn angle and drive velocity). */
+  public SwerveModuleVelocity getVelocity() {
+    return new SwerveModuleVelocity(getVelocityMetersPerSec(), getAngle());
   }
 
   /** Returns the module positions received this cycle. */
@@ -142,6 +143,6 @@ public class Module {
 
   /** Returns the module velocity in rotations/sec (Phoenix native units). */
   public double getFFCharacterizationVelocity() {
-    return Units.radiansToRotations(inputs.driveVelocityRadPerSec);
+    return radiansToRotations(inputs.driveVelocityRadPerSec);
   }
 }

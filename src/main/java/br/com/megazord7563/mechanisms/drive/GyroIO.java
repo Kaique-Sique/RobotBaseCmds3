@@ -7,8 +7,8 @@
 
 package br.com.megazord7563.mechanisms.drive;
 
-import com.team254.lib.geometry.Rotation2d;
 import org.littletonrobotics.junction.AutoLog;
+import org.wpilib.math.geometry.Rotation2d;
 
 public interface GyroIO {
   @AutoLog

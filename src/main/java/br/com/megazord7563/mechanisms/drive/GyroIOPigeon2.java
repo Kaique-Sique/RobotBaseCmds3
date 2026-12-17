@@ -12,13 +12,14 @@ import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.StatusSignal;
 import com.ctre.phoenix6.configs.Pigeon2Configuration;
 import com.ctre.phoenix6.hardware.Pigeon2;
-import com.team254.lib.geometry.Rotation2d;
 
 import br.com.megazord7563.constants.TunerConstants;
 
 import java.util.Queue;
 
 import static org.wpilib.math.util.Units.*;
+
+import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.units.measure.Angle;
 import org.wpilib.units.measure.AngularVelocity;
 

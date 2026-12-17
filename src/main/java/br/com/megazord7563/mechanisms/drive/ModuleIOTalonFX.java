@@ -26,6 +26,7 @@ import com.ctre.phoenix6.signals.InvertedValue;
 import com.ctre.phoenix6.signals.NeutralModeValue;
 import com.ctre.phoenix6.signals.SensorDirectionValue;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
+import com.team254.lib.drivers.CanDeviceId;
 import com.team254.lib.drivers.TalonFXFactory;
 
 import java.util.Queue;
@@ -39,6 +40,7 @@ import org.wpilib.units.measure.Current;
 import org.wpilib.units.measure.Voltage;
 
 import static com.team254.lib.drivers.TalonUtil.*;
+import static com.team254.lib.drivers.Phoenix6Util.*;
 /**
  * Module IO implementation for Talon FX drive motor controller, Talon FX turn motor controller, and
  * CANcoder. Configured using a set of module constants from Phoenix.
@@ -98,9 +100,8 @@ public class ModuleIOTalonFX implements ModuleIO {
           constants) {
     this.constants = constants;
 
-    TalonFXFactory.createDefaultTalon(null)
-    driveTalon = new TalonFXFactory.cre(constants.DriveMotorId, TunerConstants.kCANBus);
-    turnTalon = new TalonFXFactory(constants.SteerMotorId, TunerConstants.kCANBus);
+    driveTalon = TalonFXFactory.createDefaultTalon(new CanDeviceId(constants.DriveMotorId, TunerConstants.kCANBus));
+    turnTalon = TalonFXFactory.createDefaultTalon(new CanDeviceId(constants.SteerMotorId, TunerConstants.kCANBus));
     cancoder = new CANcoder(constants.EncoderId, TunerConstants.kCANBus);
 
     // Configure drive motor
@@ -118,9 +119,7 @@ public class ModuleIOTalonFX implements ModuleIO {
             : InvertedValue.CounterClockwise_Positive;
 
     applyAndCheckConfiguration(driveTalon, driveConfig);
-
-    tryUntilOk(5, () -> driveTalon.getConfigurator().apply(driveConfig, 0.25));
-    tryUntilOk(5, () -> driveTalon.setPosition(0.0, 0.25));
+    checkErrorAndRetry(()-> driveTalon.setPosition(0.0, 0.25));
 
     // Configure turn motor
     var turnConfig = new TalonFXConfiguration();
@@ -146,7 +145,7 @@ public class ModuleIOTalonFX implements ModuleIO {
         constants.SteerMotorInverted
             ? InvertedValue.Clockwise_Positive
             : InvertedValue.CounterClockwise_Positive;
-    tryUntilOk(5, () -> turnTalon.getConfigurator().apply(turnConfig, 0.25));
+    applyAndCheckConfiguration(driveTalon, driveConfig);
 
     // Configure CANCoder
     CANcoderConfiguration cancoderConfig = constants.EncoderInitialConfigs;

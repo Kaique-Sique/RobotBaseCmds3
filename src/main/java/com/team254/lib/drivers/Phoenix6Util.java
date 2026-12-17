@@ -57,6 +57,6 @@ public class Phoenix6Util {
     }
 
     public static boolean checkErrorAndRetry(Supplier<StatusCode> function) {
-        return checkErrorAndRetry(function, 1);
+        return checkErrorAndRetry(function, 2);
     }
 }

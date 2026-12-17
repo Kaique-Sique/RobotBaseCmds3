@@ -1,22 +1,19 @@
 package com.team254.lib.drivers;
 
+import com.ctre.phoenix6.CANBus;
+
 public class CanDeviceId {
     private final int mDeviceNumber;
-    private final String mBus;
+    private final CANBus mBus;
 
-    public CanDeviceId(int deviceNumber, String bus) {
+    public CanDeviceId(int deviceNumber, CANBus bus) {
         mDeviceNumber = deviceNumber;
         mBus = bus;
     }
-
-    // Use the default bus name (empty string).
-    public CanDeviceId(int deviceNumber) {
-        this(deviceNumber, "");
-    }
-
+    
     public int getDeviceNumber() { return mDeviceNumber; }
 
-    public String getBus() { return mBus; }
+    public CANBus getBus() { return mBus; }
 
     public boolean equals(CanDeviceId other) {
         return other.mDeviceNumber == mDeviceNumber && other.mBus == mBus;
