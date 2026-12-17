@@ -11,7 +11,7 @@ import static org.wpilib.units.Units.*;
 import br.com.megazord7563.States;
 import br.com.megazord7563.constants.RobotConstants;
 import br.com.megazord7563.constants.RobotConstants.Mode;
-import br.com.megazord7563.mechanisms.MegaMechanismModel;
+import br.com.megazord7563.lib.framework.MechanismModel;
 import br.com.megazord7563.constants.TunerConstants;
 
 import com.pathplanner.lib.command3.AutoBuilder;
@@ -28,7 +28,6 @@ import java.util.concurrent.locks.ReentrantLock;
 import org.littletonrobotics.junction.AutoLogOutput;
 import org.littletonrobotics.junction.Logger;
 import org.wpilib.command3.Command;
-import org.wpilib.command3.Mechanism;
 import org.wpilib.command3.Scheduler;
 import org.wpilib.command3.sysid.SysIdRoutine;
 import org.wpilib.driverstation.Alliance;
@@ -75,7 +74,7 @@ import org.wpilib.util.UsageReporting;
  * <p>Commands v3 does not call {@code periodic()} automatically, so the constructor registers it
  * with the {@link Scheduler}.
  */
-public class Drive implements Mechanism, MegaMechanismModel {
+public class Drive implements MechanismModel {
   /**
    * Odometry frequency in Hz: 250 Hz on CAN FD, 100 Hz on CAN 2.0. TunerConstants does not generate
    * this constant, so it is declared here.
