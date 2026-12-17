@@ -8,7 +8,7 @@ package br.com.megazord7563.mechanisms.drive;
 
 import static org.wpilib.units.Units.*;
 
-import br.com.megazord7563.RobotState;
+import br.com.megazord7563.States;
 import br.com.megazord7563.constants.RobotConstants;
 import br.com.megazord7563.constants.RobotConstants.Mode;
 import br.com.megazord7563.mechanisms.MegaMechanismModel;
@@ -58,7 +58,7 @@ import org.wpilib.util.UsageReporting;
  *       desaturation).
  *   <li>Read the sensors (gyro and modules) every cycle and process the odometry samples collected
  *       by the {@link PhoenixOdometryThread}.
- *   <li>Feed {@link RobotState} with odometry and measured velocity. {@code Drive} does <b>not</b>
+ *   <li>Feed {@link States} with odometry and measured velocity. {@code Drive} does <b>not</b>
  *       keep its own pose estimator: {@code RobotState} is the single source of truth for the robot
  *       pose.
  *   <li>Configure the PathPlanner AutoBuilder and the SysId routines.
@@ -219,7 +219,7 @@ public class Drive implements Mechanism, MegaMechanismModel {
 
   /**
    * Periodic cycle: reads the sensors, stops the modules if the robot is disabled and sends the
-   * odometry samples to {@link RobotState}.
+   * odometry samples to {@link States}.
    */
   @Override
   public void periodic() {
@@ -275,12 +275,12 @@ public class Drive implements Mechanism, MegaMechanismModel {
       }
 
       // Hand the sample to RobotState
-      RobotState.getInstance()
+      States.getInstance()
           .addOdometryMeasurement(sampleTimestamps[i], rawGyroRotation, modulePositions);
     }
 
     // Publish the measured chassis velocity (robot-relative)
-    RobotState.getInstance().setRobotVelocity(getChassisVelocities());
+    States.getInstance().setRobotVelocity(getChassisVelocities());
 
     // Gyro disconnected alert (ignored in simulation)
     gyroDisconnectedAlert.set(!gyroInputs.connected && RobotConstants.CURRENT_MODE != Mode.SIM);
@@ -419,12 +419,12 @@ public class Drive implements Mechanism, MegaMechanismModel {
 
   /** Returns the current estimated pose (from RobotState). */
   public Pose2d getPose() {
-    return RobotState.getInstance().getRobotPose();
+    return States.getInstance().getRobotPose();
   }
 
   /** Returns the current estimated rotation (from RobotState). */
   public Rotation2d getRotation() {
-    return RobotState.getInstance().getRobotRotation();
+    return States.getInstance().getRobotRotation();
   }
 
   /**
@@ -434,7 +434,7 @@ public class Drive implements Mechanism, MegaMechanismModel {
    * @param pose new pose, in field coordinates
    */
   public void setPose(Pose2d pose) {
-    RobotState.getInstance().resetPose(rawGyroRotation, getModulePositions(), pose);
+    States.getInstance().resetPose(rawGyroRotation, getModulePositions(), pose);
   }
 
   /**
@@ -449,7 +449,7 @@ public class Drive implements Mechanism, MegaMechanismModel {
       Pose2d visionRobotPoseMeters,
       double timestampSeconds,
       Matrix<N3, N1> visionMeasurementStdDevs) {
-    RobotState.getInstance()
+    States.getInstance()
         .addVisionMeasurement(visionRobotPoseMeters, timestampSeconds, visionMeasurementStdDevs);
   }
 

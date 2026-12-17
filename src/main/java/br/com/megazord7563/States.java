@@ -27,8 +27,8 @@ import org.wpilib.math.numbers.N3;
  * <p>Must not depend on RobotSystems: Drive uses this class while RobotSystems is still being
  * constructed.
  */
-public class RobotState {
-  private static RobotState instance;
+public class States {
+  private static States instance;
 
   private final SwerveDrivePoseEstimator poseEstimator =
       new SwerveDrivePoseEstimator(
@@ -56,11 +56,11 @@ public class RobotState {
   private SwerveModulePosition[] lastModulePositions = new SwerveModulePosition[] {};
   private int visionMeasurementCount = 0;
 
-  private RobotState() {}
+  private States() {}
 
-  public static RobotState getInstance() {
+  public static States getInstance() {
     if (instance == null) {
-      instance = new RobotState();
+      instance = new States();
     }
     return instance;
   }
