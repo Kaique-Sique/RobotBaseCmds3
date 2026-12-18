@@ -33,6 +33,7 @@ public final class RobotConstants {
 
   /** Driver controller USB port. */
   public static final int DRIVER_CONTROLLER_PORT = 0;
+  public static final double DEADBAND = 0.1;
 
   /** Robot execution modes. */
   public static enum Mode {
