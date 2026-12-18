@@ -1,11 +1,11 @@
 package com.team254.lib.trajectory.timing;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import com.team254.lib.geometry.State;
 import com.team254.lib.trajectory.DistanceView;
 import com.team254.lib.trajectory.Trajectory;
-
-import java.util.ArrayList;
-import java.util.List;
 
 public class TimingUtil {
     public static <S extends State<S>> Trajectory<TimedState<S>> timeParameterizeTrajectory(

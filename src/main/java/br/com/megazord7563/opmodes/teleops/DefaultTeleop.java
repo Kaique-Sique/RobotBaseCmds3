@@ -4,7 +4,7 @@
  * the WPILib BSD license file in the root directory of this project.
  */
 
-package br.com.megazord7563.teleops;
+package br.com.megazord7563.opmodes.teleops;
 
 import org.wpilib.opmode.OpMode;
 import org.wpilib.opmode.Teleop;
@@ -12,7 +12,7 @@ import org.wpilib.opmode.Teleop;
 import br.com.megazord7563.Robot;
 
 @Teleop
-public class ExampleTeleop implements OpMode {
-  public ExampleTeleop(Robot robot) {
+public class DefaultTeleop implements OpMode {
+  public DefaultTeleop(Robot robot) {
   }
 }

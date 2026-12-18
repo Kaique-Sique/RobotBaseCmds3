@@ -1,10 +1,10 @@
 package com.team254.lib.geometry;
 
-import com.team254.lib.util.Interpolable;
-import com.team254.lib.util.Util;
-
 import java.text.DecimalFormat;
 import java.util.Optional;
+
+import com.team254.lib.util.Interpolable;
+import com.team254.lib.util.Util;
 
 /**
  * A movement along an arc at constant curvature and velocity. We can use ideas from "differential calculus" to create

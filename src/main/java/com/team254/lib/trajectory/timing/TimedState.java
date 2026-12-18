@@ -1,9 +1,9 @@
 package com.team254.lib.trajectory.timing;
 
+import java.text.DecimalFormat;
+
 import com.team254.lib.geometry.State;
 import com.team254.lib.util.Util;
-
-import java.text.DecimalFormat;
 
 public class TimedState<S extends State<S>> implements State<TimedState<S>> {
     protected final S state_;

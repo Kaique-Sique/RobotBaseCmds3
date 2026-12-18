@@ -1,10 +1,10 @@
 package com.team254.lib.geometry;
 
-import com.team254.lib.util.Util;
+import static com.team254.lib.util.Util.kEpsilon;
 
 import java.text.DecimalFormat;
 
-import static com.team254.lib.util.Util.kEpsilon;
+import com.team254.lib.util.Util;
 
 /**
  * A rotation in a 2d coordinate frame represented a point on the unit circle

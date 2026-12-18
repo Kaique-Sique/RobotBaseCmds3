@@ -1,9 +1,9 @@
 package com.team254.lib.geometry;
 
-import com.team254.lib.util.Util;
-
 import java.text.DecimalFormat;
 import java.util.Optional;
+
+import com.team254.lib.util.Util;
 
 public class Pose2dWithMotion implements IPose2d<Pose2dWithMotion>, ICourse2d<Pose2dWithMotion>, IHeadingRate<Pose2dWithMotion>, ICurvature<Pose2dWithMotion> {
     protected static final Pose2dWithMotion kIdentity = new Pose2dWithMotion();

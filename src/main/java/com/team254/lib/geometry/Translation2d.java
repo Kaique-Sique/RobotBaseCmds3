@@ -1,8 +1,8 @@
 package com.team254.lib.geometry;
 
-import com.team254.lib.util.Util;
-
 import java.text.DecimalFormat;
+
+import com.team254.lib.util.Util;
 
 /**
  * A translation in a 2d coordinate frame. Translations are simply shifts in an (x, y) plane.

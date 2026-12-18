@@ -1,12 +1,12 @@
 package com.team254.lib.spline;
 
+import java.util.List;
+import java.util.Optional;
+
 import com.team254.lib.geometry.Pose2d;
 import com.team254.lib.geometry.Rotation2d;
 import com.team254.lib.geometry.Translation2d;
 import com.team254.lib.util.Util;
-
-import java.util.List;
-import java.util.Optional;
 
 public class QuinticHermitePoseSplineNonholonomic extends PoseSpline {
     private static final double kEpsilon = 1e-5;

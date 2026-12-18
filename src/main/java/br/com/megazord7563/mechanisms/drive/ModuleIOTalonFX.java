@@ -7,6 +7,7 @@
 package br.com.megazord7563.mechanisms.drive;
 
 import br.com.megazord7563.constants.TunerConstants;
+
 import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.StatusSignal;
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
@@ -28,6 +29,9 @@ import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import com.team254.lib.drivers.CanDeviceId;
 import com.team254.lib.drivers.TalonFXFactory;
 
+import static com.team254.lib.drivers.Phoenix6Util.*;
+import static com.team254.lib.drivers.TalonUtil.*;
+
 import java.util.Queue;
 
 import org.wpilib.math.filter.Debouncer;
@@ -37,9 +41,6 @@ import org.wpilib.units.measure.Angle;
 import org.wpilib.units.measure.AngularVelocity;
 import org.wpilib.units.measure.Current;
 import org.wpilib.units.measure.Voltage;
-
-import static com.team254.lib.drivers.TalonUtil.*;
-import static com.team254.lib.drivers.Phoenix6Util.*;
 /**
  * Module IO implementation for Talon FX drive motor controller, Talon FX turn motor controller, and
  * CANcoder. Configured using a set of module constants from Phoenix.

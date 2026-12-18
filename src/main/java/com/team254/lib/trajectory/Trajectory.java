@@ -1,10 +1,10 @@
 package com.team254.lib.trajectory;
 
-import com.team254.lib.geometry.State;
-import com.team254.lib.util.CSVWritable;
-
 import java.util.ArrayList;
 import java.util.List;
+
+import com.team254.lib.geometry.State;
+import com.team254.lib.util.CSVWritable;
 
 public class Trajectory<S extends State<S>> implements CSVWritable {
     protected final List<TrajectoryPoint<S>> points_;

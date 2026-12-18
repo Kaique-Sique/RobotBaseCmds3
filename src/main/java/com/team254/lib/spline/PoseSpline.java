@@ -1,8 +1,8 @@
 package com.team254.lib.spline;
 
-import com.team254.lib.geometry.*;
-
 import java.util.Optional;
+
+import com.team254.lib.geometry.*;
 
 // 't' is the internal parameter, which usually isn't time.
 public abstract class PoseSpline {

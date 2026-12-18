@@ -1,9 +1,9 @@
 package com.team254.lib.spline;
 
-import com.team254.lib.geometry.*;
-
 import java.util.ArrayList;
 import java.util.List;
+
+import com.team254.lib.geometry.*;
 
 public class SplineGenerator {
     private static final double kMaxDX = 0.0508; //m

@@ -4,7 +4,7 @@
  * the WPILib BSD license file in the root directory of this project.
  */
 
-package br.com.megazord7563.autos;
+package br.com.megazord7563.opmodes.autos;
 
 import org.wpilib.opmode.Autonomous;
 import org.wpilib.opmode.OpMode;

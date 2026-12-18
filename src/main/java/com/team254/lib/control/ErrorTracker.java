@@ -1,11 +1,11 @@
 package com.team254.lib.control;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import com.team254.lib.geometry.Pose2d;
 import com.team254.lib.geometry.Rotation2d;
 import com.team254.lib.geometry.Translation2d;
-
-import java.util.ArrayList;
-import java.util.List;
 
 public class ErrorTracker {
     List<Pose2d> tracking_error_over_time_;

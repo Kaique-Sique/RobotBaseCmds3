@@ -19,6 +19,8 @@ import org.littletonrobotics.junction.wpilog.WPILOGWriter;
 import org.wpilib.command3.Scheduler;
 import org.wpilib.command3.button.CommandGamepad;
 
+import br.com.megazord7563.mechanisms.drive.Drive;
+
 /**
  * Main robot class responsible for initializing and coordinating
  * the robot framework.
@@ -37,6 +39,7 @@ public class Robot extends LoggedOpModeRobot {
      * mechanism through this field.
      */
     public final Systems systems;
+    public final Drive drive;
 
     /**
      * Constructs the robot and initializes its systems.
@@ -53,6 +56,7 @@ public class Robot extends LoggedOpModeRobot {
         configureLogger();
 
         systems = Systems.getInstance();
+        drive = systems.getDrive();
     }
 
     /**

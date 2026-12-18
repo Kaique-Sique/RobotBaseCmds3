@@ -1,5 +1,8 @@
 package com.team254.lib.trajectory;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import com.team254.lib.geometry.*;
 import com.team254.lib.spline.PoseSpline;
 import com.team254.lib.spline.QuinticHermitePoseSplineHolonomic;
@@ -7,9 +10,6 @@ import com.team254.lib.spline.QuinticHermitePoseSplineNonholonomic;
 import com.team254.lib.spline.SplineGenerator;
 import com.team254.lib.trajectory.timing.TimedState;
 import com.team254.lib.util.Util;
-
-import java.util.ArrayList;
-import java.util.List;
 
 public class TrajectoryUtil {
     public static <S extends IPose2d<S>> Trajectory<S> mirror(final Trajectory<S> trajectory) {

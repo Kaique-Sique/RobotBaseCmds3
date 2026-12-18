@@ -15,7 +15,6 @@ import br.com.megazord7563.constants.RobotConstants;
 import br.com.megazord7563.constants.RobotConstants.Mode;
 import br.com.megazord7563.constants.TunerConstants;
 import br.com.megazord7563.lib.framework.MechanismModel;
-import br.com.megazord7563.util.JoystickUtil;
 import br.com.megazord7563.util.LocalADStarAK;
 import choreo.Choreo;
 import choreo.trajectory.Trajectory;
@@ -30,15 +29,12 @@ import com.pathplanner.lib.path.PathConstraints;
 import com.pathplanner.lib.path.PathPlannerPath;
 import com.pathplanner.lib.pathfinding.Pathfinding;
 import com.pathplanner.lib.util.PathPlannerLogging;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
-import java.text.DecimalFormat;
-import java.text.NumberFormat;
-import java.util.LinkedList;
-import java.util.List;
 import java.util.Optional;
-import java.util.function.BooleanSupplier;
-import java.util.function.DoubleSupplier;
 import java.util.function.Supplier;
 import org.littletonrobotics.junction.AutoLogOutput;
 import org.littletonrobotics.junction.Logger;
@@ -49,8 +45,6 @@ import org.wpilib.driverstation.Alliance;
 import org.wpilib.driverstation.DriverStationErrors;
 import org.wpilib.driverstation.MatchState;
 import org.wpilib.math.controller.PIDController;
-import org.wpilib.math.controller.ProfiledPIDController;
-import org.wpilib.math.filter.SlewRateLimiter;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
@@ -63,8 +57,6 @@ import org.wpilib.math.linalg.Matrix;
 import org.wpilib.math.numbers.N1;
 import org.wpilib.math.numbers.N3;
 import org.wpilib.math.system.DCMotor;
-import org.wpilib.math.trajectory.TrapezoidProfile;
-import org.wpilib.math.util.Units;
 import org.wpilib.system.Timer;
 import org.wpilib.util.Alert;
 import org.wpilib.util.UsageReporting;
@@ -158,6 +150,15 @@ public class Drive implements MechanismModel {
   /** Heading feedback for Choreo trajectories. */
   private final PIDController choreoHeadingController = new PIDController(9.0, 0.0, 0.0,
       RobotConstants.LOOP_PERIOD_SECS);
+
+  /**
+   * Cache of already loaded Choreo trajectories (blue-origin). Mirroring for the
+   * red alliance is
+   * applied when sampling, so a single cache entry serves both alliances. A
+   * missing/invalid file is
+   * cached as {@link Optional#empty()}.
+   */
+  private final Map<String, Optional<Trajectory<SwerveSample>>> choreoCache = new HashMap<>();
 
   /**
    * Lock shared with the odometry thread. Ensures the reads in {@code periodic()}
@@ -396,14 +397,52 @@ public class Drive implements MechanismModel {
   }
 
   /**
+   * Loads a Choreo trajectory from disk only the first time it is requested;
+   * afterwards it comes
+   * from the cache. A missing/invalid file is cached as empty (Choreo already
+   * reports the error).
+   */
+  private Optional<Trajectory<SwerveSample>> loadChoreo(String name) {
+    return choreoCache.computeIfAbsent(name, Choreo::loadTrajectory);
+  }
+
+  /**
+   * Loads Choreo trajectories ahead of the match so no JSON parsing happens in
+   * the middle of the
+   * autonomous period. Call it outside the control loop (robot constructor or the
+   * autonomous
+   * OpMode constructor), e.g. {@code drive.preloadChoreoTrajectories("Auto1_Part1",
+   * "Auto1_Part2")}.
+   *
+   * @param names trajectory names, without extension
+   */
+  public void preloadChoreoTrajectories(String... names) {
+    for (String name : names) {
+      loadChoreo(name)
+          .ifPresent(
+              t -> {
+                // Exercise the sampling path for both alliances
+                t.sampleAt(0.0, false);
+                t.sampleAt(0.0, true);
+              });
+    }
+  }
+
+  /** Clears the state of the Choreo feedback controllers. */
+  private void resetChoreoControllers() {
+    choreoXController.reset();
+    choreoYController.reset();
+    choreoHeadingController.reset();
+  }
+
+  /**
    * Returns a command that resets odometry to the starting pose of a Choreo
    * trajectory. The pose is
    * mirrored for the red alliance.
    */
   public Command choreoResetOdometry(String trajectoryName) {
     return run(coroutine -> {
-      Optional<Trajectory<SwerveSample>> trajectory = Choreo.loadTrajectory(trajectoryName);
-      trajectory
+      loadChoreo(trajectoryName)
           .flatMap(t -> t.getInitialPose(choreoMirrorForRed()))
           .ifPresent(this::setPose);
     })
@@ -411,31 +450,76 @@ public class Drive implements MechanismModel {
   }
 
   /**
+   * Same as {@link #choreoTrajectoryCmd(String, Map)} but ignoring event markers.
+   *
+   * @param trajectoryName trajectory name, without extension
+   */
+  public Command choreoTrajectoryCmd(String trajectoryName) {
+    return choreoTrajectoryCmd(trajectoryName, Map.of());
+  }
+
+  /**
    * Returns a command that follows the named Choreo trajectory (loaded from
    * src/main/deploy/choreo) and stops the drive afterwards. Blue-origin
    * trajectories are mirrored
-   * automatically on the red alliance. The trajectory is loaded when the command
-   * starts. It ends
-   * when the trajectory time has elapsed, and does nothing if the file cannot be
-   * loaded.
+   * automatically on the red alliance. The trajectory comes from the cache: it is
+   * loaded from disk
+   * on first use, or earlier with {@link #preloadChoreoTrajectories(String...)}.
+   * It ends when the
+   * trajectory time has elapsed (after commanding the exact final sample), and
+   * does nothing if
+   * the file cannot be loaded.
+   *
+   * <p>
+   * Event markers: each marker placed in the Choreo editor has a name and a
+   * timestamp. When the
+   * trajectory time reaches a marker, the action registered under the marker's
+   * name in
+   * {@code eventActions} runs once, in timestamp order. Markers without a
+   * registered action are
+   * only logged. Actions run inside the command's loop, so keep them short and
+   * non-blocking (set a
+   * target, start a mechanism); they are not separate commands and require
+   * nothing.
    *
    * <p>
    * This uses ChoreoLib's low-level API: the published ChoreoLib 2027 alpha only
    * ships the
-   * AutoFactory/AutoRoutine classes for Commands v2, so event markers are not
-   * handled here.
+   * AutoFactory/AutoRoutine classes for Commands v2, so the markers are handled
+   * here by hand.
+   *
+   * @param trajectoryName trajectory name, without extension
+   * @param eventActions   marker name to action, e.g. {@code Map.of("intake", () ->
+   *                       intake.start())}
    */
-  public Command choreoTrajectoryCmd(String trajectoryName) {
+  public Command choreoTrajectoryCmd(String trajectoryName, Map<String, Runnable> eventActions) {
     return run(coroutine -> {
-      Optional<Trajectory<SwerveSample>> loaded = Choreo.loadTrajectory(trajectoryName);
+      Optional<Trajectory<SwerveSample>> loaded = loadChoreo(trajectoryName);
       if (loaded.isEmpty()) {
         return; // Choreo already reported the missing/invalid file
       }
       Trajectory<SwerveSample> trajectory = loaded.get();
       boolean mirror = choreoMirrorForRed();
+      double totalTime = trajectory.getTotalTime();
+
+      // Markers sorted by time, so they fire in order and only once
+      var events = trajectory.events().stream()
+          .sorted(Comparator.comparingDouble(e -> e.timestamp))
+          .toList();
+      int nextEvent = 0;
+
+      // Don't let the PID state of a previous trajectory leak into this one
+      resetChoreoControllers();
+
       double startTime = Timer.getTimestamp();
       double elapsed = 0.0;
-      while (elapsed <= trajectory.getTotalTime()) {
+      while (elapsed < totalTime) {
+        // Fire every marker whose time has already passed
+        while (nextEvent < events.size() && events.get(nextEvent).timestamp <= elapsed) {
+          fireChoreoEvent(events.get(nextEvent).event, eventActions);
+          nextEvent++;
+        }
+
         Optional<SwerveSample> sample = trajectory.sampleAt(elapsed, mirror);
         if (sample.isEmpty()) {
           break;
@@ -444,9 +528,29 @@ public class Drive implements MechanismModel {
         coroutine.yield();
         elapsed = Timer.getTimestamp() - startTime;
       }
+
+      // Last cycle: command the exact final pose before stop() runs
+      trajectory.sampleAt(totalTime, mirror).ifPresent(this::followTrajectoryChoreo);
+
+      // Markers at the very end of the trajectory (not reached inside the loop)
+      for (; nextEvent < events.size(); nextEvent++) {
+        fireChoreoEvent(events.get(nextEvent).event, eventActions);
+      }
+      coroutine.yield();
     })
         .whenExited(this::stop)
         .named("ChoreoTrajectory_" + trajectoryName);
+  }
+
+  /** Runs the action registered for a Choreo event marker, or logs it if none exists. */
+  private static void fireChoreoEvent(String eventName, Map<String, Runnable> eventActions) {
+    Runnable action = eventActions.get(eventName);
+    if (action == null) {
+      Logger.recordOutput("Choreo/UnhandledEvent", eventName);
+      return;
+    }
+    Logger.recordOutput("Choreo/LastEvent", eventName);
+    action.run();
   }
 
   /**
@@ -687,9 +791,7 @@ public class Drive implements MechanismModel {
    * @param pose new pose, in field coordinates
    */
   public void setPose(Pose2d pose) {
-    choreoXController.reset();
-    choreoYController.reset();
-    choreoHeadingController.reset();
+    resetChoreoControllers();
     // Must use the same transformation as the odometry updates, otherwise the first
     // update after a
     // reset would see a huge wheel-distance jump.
@@ -777,407 +879,5 @@ public class Drive implements MechanismModel {
   public DriveSpeedMode setCurrentDriveSpeedMode(DriveSpeedMode currentDriveSpeedMode) {
     this.currentDriveSpeedMode = currentDriveSpeedMode;
     return currentDriveSpeedMode;
-  }
-
-  /**
-   * Creates a command that drives the robot using joystick inputs.
-   *
-   * <p>
-   * Converts joystick inputs into field-relative chassis velocities,
-   * applying input shaping, rotation sensitivity, and the current drive speed
-   * mode.
-   * The driver perspective is automatically adjusted based on the robot's
-   * alliance.
-   *
-   * @param xSupplier     supplies the forward/backward joystick input
-   * @param ySupplier     supplies the left/right joystick input
-   * @param omegaSupplier supplies the rotational joystick input
-   * @param leftStick     supplies whether the left stick button is pressed,
-   *                      adjusting the rotation sensitivity
-   * @return a continuously running command that controls the drive
-   */
-  public Command joystickDrive(
-      DoubleSupplier xSupplier,
-      DoubleSupplier ySupplier,
-      DoubleSupplier omegaSupplier,
-      BooleanSupplier leftStick) {
-
-    return runRepeatedly(
-        () -> {
-          // Apply cubic input shaping to the translation axes.
-          Translation2d linearVelocity = JoystickUtil.getLinearVelocityFromJoysticks(
-              Math.pow(xSupplier.getAsDouble(), 3),
-              Math.pow(ySupplier.getAsDouble(), 3));
-
-          // Apply cubic input shaping to the rotation axis.
-          double omega = Math.pow(omegaSupplier.getAsDouble(), 3);
-
-          // Adjust rotational sensitivity based on the left stick button.
-          double omegaMultiplier = leftStick.getAsBoolean() ? 0.6 : 0.8;
-          omega *= omegaMultiplier;
-
-          // Scale the requested velocities according to the current drive speed mode.
-          double speedMultiplier = getCurrentDriveSpeedMode().getSpeedMultiplier();
-
-          ChassisVelocities speeds = new ChassisVelocities(
-              linearVelocity.getX()
-                  * getMaxLinearSpeedMetersPerSec()
-                  * speedMultiplier,
-              linearVelocity.getY()
-                  * getMaxLinearSpeedMetersPerSec()
-                  * speedMultiplier,
-              omega * getMaxAngularSpeedRadPerSec());
-
-          // Reverse the driver perspective when the robot is on the red alliance.
-          boolean isRedAlliance = MatchState.getAlliance()
-              .filter(alliance -> alliance == Alliance.RED)
-              .isPresent();
-
-          // Calculate the driver-relative orientation for field-relative driving.
-          Rotation2d driverRotation = isRedAlliance
-              ? getRotation().plus(Rotation2d.fromRadians(Math.PI))
-              : getRotation();
-
-          // Convert the requested velocities to field-relative speeds and apply them.
-          runVelocity(speeds.toFieldRelative(driverRotation));
-        })
-        .named("Joystick Drive");
-  }
-
-  /**
-   * Creates a command that drives the robot using joystick translation inputs
-   * while maintaining a target heading through a profiled PID controller.
-   *
-   * <p>
-   * Translation is controlled directly by the joystick, while angular velocity
-   * is automatically calculated to reach and maintain the desired heading.
-   * The heading controller uses continuous input to handle angular wraparound,
-   * ensuring that the robot always takes the shortest rotational path.
-   *
-   * <p>
-   * The driver perspective is automatically adjusted according to the current
-   * alliance, allowing consistent field-relative controls regardless of alliance.
-   *
-   * @param xSupplier        supplies the forward/backward joystick input
-   * @param ySupplier        supplies the left/right joystick input
-   * @param rotationSupplier supplies the desired robot heading
-   * @return a continuously running command that controls the drive
-   */
-  public Command joystickDriveAtAngle(
-      DoubleSupplier xSupplier,
-      DoubleSupplier ySupplier,
-      Supplier<Rotation2d> rotationSupplier) {
-
-    // Create a profiled PID controller to regulate the robot's heading.
-    // Motion constraints limit the maximum angular velocity and acceleration,
-    // producing smoother rotational movements.
-    ProfiledPIDController angleController = new ProfiledPIDController(
-        ANGLE_KP,
-        0.0,
-        ANGLE_KD,
-        new TrapezoidProfile.Constraints(
-            ANGLE_MAX_VELOCITY,
-            ANGLE_MAX_ACCELERATION),
-        RobotConstants.LOOP_PERIOD_SECS);
-
-    // Enable continuous input to handle the angular boundary at +/- PI radians.
-    // This ensures that the controller always chooses the shortest rotational path.
-    angleController.enableContinuousInput(-Math.PI, Math.PI);
-
-    // Track whether the controller has been initialized for the current execution.
-    // The array allows its value to be modified inside the lambda expression.
-    boolean[] initialized = { false };
-
-    return runRepeatedly(
-        () -> {
-
-          // Reset the controller using the current robot heading when the
-          // command starts, preventing previous controller state from affecting
-          // the initial rotational response.
-          if (!initialized[0]) {
-            angleController.reset(getRotation().getRadians());
-            initialized[0] = true;
-          }
-
-          // Convert joystick inputs into a normalized translation vector.
-          Translation2d linearVelocity = JoystickUtil.getLinearVelocityFromJoysticks(
-              xSupplier.getAsDouble(),
-              ySupplier.getAsDouble());
-
-          // Calculate the required angular velocity to reach the desired heading.
-          // The current robot heading is used as the measurement, while the
-          // supplied rotation represents the target heading.
-          double omega = angleController.calculate(
-              getRotation().getRadians(),
-              rotationSupplier.get().getRadians());
-
-          // Scale translation according to the maximum linear speed and
-          // the currently selected drive speed mode.
-          double speedMultiplier = getMaxLinearSpeedMetersPerSec()
-              * getCurrentDriveSpeedMode().getSpeedMultiplier();
-
-          // Combine the scaled translation velocities with the PID-generated
-          // angular velocity into a chassis velocity request.
-          ChassisVelocities speeds = new ChassisVelocities(
-              linearVelocity.getX() * speedMultiplier,
-              linearVelocity.getY() * speedMultiplier,
-              omega);
-
-          // Reverse the driver perspective when the robot is on the red alliance.
-          // This keeps joystick directions consistent from the driver's perspective.
-          boolean isRedAlliance = MatchState.getAlliance()
-              .filter(alliance -> alliance == Alliance.RED)
-              .isPresent();
-
-          // Calculate the driver-relative orientation used for field-relative driving.
-          // A 180-degree rotation is applied for the red alliance.
-          Rotation2d driverRotation = isRedAlliance
-              ? getRotation().plus(Rotation2d.fromRadians(Math.PI))
-              : getRotation();
-
-          // Convert the requested chassis velocities into field-relative
-          // velocities and send them to the drivetrain.
-          runVelocity(speeds.toFieldRelative(driverRotation));
-        })
-        .named("Joystick Drive At Angle");
-  }
-
-  /**
-   * Measures the velocity feedforward constants (kS and kV) of the drive motors.
-   *
-   * <p>
-   * The command progressively increases the applied voltage while collecting
-   * velocity samples. Once interrupted, linear regression is used to calculate
-   * the feedforward constants.
-   *
-   * <p>
-   * This command should only be used when the drivetrain is configured
-   * for voltage control.
-   *
-   * @return a command that characterizes the drivetrain feedforward constants
-   */
-  public Command feedforwardCharacterization() {
-    List<Double> velocitySamples = new LinkedList<>();
-    List<Double> voltageSamples = new LinkedList<>();
-    Timer timer = new Timer();
-
-    return run(
-        coro -> {
-          // Clear previously collected characterization data.
-          velocitySamples.clear();
-          voltageSamples.clear();
-
-          // Keep the modules stationary while they orient.
-          runCharacterization(0.0);
-
-          // Allow the modules to fully orient before starting the voltage ramp.
-          coro.wait(Seconds.of(FF_START_DELAY));
-
-          // Start the characterization timer.
-          timer.restart();
-
-          // Continuously increase the applied voltage and collect measurements.
-          while (true) {
-            // Calculate the requested voltage based on elapsed time.
-            double voltage = timer.get() * FF_RAMP_RATE;
-
-            // Apply the characterization voltage.
-            runCharacterization(voltage);
-
-            // Record the corresponding velocity and voltage measurements.
-            velocitySamples.add(getFFCharacterizationVelocity());
-            voltageSamples.add(voltage);
-
-            // Allow other commands and scheduler tasks to execute.
-            coro.yield();
-          }
-        })
-        // Calculate and print the results when the command exits.
-        .whenExited(
-            () -> {
-              int n = velocitySamples.size();
-
-              // Accumulate the values required for linear regression.
-              double sumX = 0.0;
-              double sumY = 0.0;
-              double sumXY = 0.0;
-              double sumX2 = 0.0;
-
-              for (int i = 0; i < n; i++) {
-                double velocity = velocitySamples.get(i);
-                double voltage = voltageSamples.get(i);
-
-                sumX += velocity;
-                sumY += voltage;
-                sumXY += velocity * voltage;
-                sumX2 += velocity * velocity;
-              }
-
-              // Calculate the regression denominator.
-              double denominator = n * sumX2 - sumX * sumX;
-
-              // Ensure that enough valid measurements were collected.
-              if (n < 2 || Math.abs(denominator) < 1e-9) {
-                System.out.println(
-                    "Insufficient data for drive feedforward characterization.");
-                return;
-              }
-
-              // Calculate the static and velocity feedforward constants.
-              double kS = (sumY * sumX2 - sumX * sumXY) / denominator;
-              double kV = (n * sumXY - sumX * sumY) / denominator;
-
-              // Format and print the characterization results.
-              NumberFormat formatter = new DecimalFormat("#0.00000");
-
-              System.out.println(
-                  "********** Drive FF Characterization Results **********");
-              System.out.println("\tkS: " + formatter.format(kS));
-              System.out.println("\tkV: " + formatter.format(kV));
-            })
-        .named("Feedforward Characterization");
-  }
-
-  /**
-   * Measures the effective wheel radius by rotating the robot in place.
-   *
-   * <p>
-   * The drivetrain progressively increases its angular velocity while wheel
-   * encoder positions and gyro rotation are monitored. The effective wheel
-   * radius is calculated using the accumulated angular displacement and
-   * average wheel displacement.
-   *
-   * @return a command that characterizes the effective wheel radius
-   */
-  public Command wheelRadiusCharacterization() {
-    WheelRadiusCharacterizationState state = new WheelRadiusCharacterizationState();
-
-    return run(
-        coro -> {
-          SlewRateLimiter limiter = new SlewRateLimiter(WHEEL_RADIUS_RAMP_RATE);
-
-          Timer timer = new Timer();
-
-          // Reset the acceleration limiter and start the measurement timer.
-          limiter.reset(0.0);
-          timer.restart();
-
-          boolean measurementStarted = false;
-
-          // Continuously rotate the robot and collect characterization data.
-          while (true) {
-            // Gradually increase the requested angular velocity.
-            double speed = limiter.calculate(WHEEL_RADIUS_MAX_VELOCITY);
-
-            // Rotate the robot in place.
-            runVelocity(
-                new ChassisVelocities(0.0, 0.0, speed));
-
-            // Wait for the modules to fully orient before recording measurements.
-            if (!measurementStarted && timer.get() >= 1.0) {
-              // Record the initial wheel positions and gyro heading.
-              state.positions = getWheelRadiusCharacterizationPositions();
-
-              state.lastAngle = getRotation();
-              state.gyroDelta = 0.0;
-
-              measurementStarted = true;
-            } else if (measurementStarted) {
-              // Read the current robot heading.
-              Rotation2d rotation = getRotation();
-
-              // Accumulate the absolute angular displacement.
-              state.gyroDelta += Math.abs(
-                  rotation.minus(state.lastAngle).getRadians());
-
-              // Update the previous heading.
-              state.lastAngle = rotation;
-            }
-
-            // Allow other commands and scheduler tasks to execute.
-            coro.yield();
-          }
-        })
-        .whenExited(
-            () -> {
-              // Read the final wheel encoder positions.
-              double[] positions = getWheelRadiusCharacterizationPositions();
-
-              double wheelDelta = 0.0;
-
-              // Calculate the average absolute wheel displacement.
-              for (int i = 0; i < 4; i++) {
-                wheelDelta += Math.abs(positions[i] - state.positions[i]) / 4.0;
-              }
-
-              // Ensure that valid measurements were collected.
-              if (wheelDelta < 1e-9) {
-                System.out.println(
-                    "Insufficient data for wheel radius characterization.");
-                return;
-              }
-
-              // Calculate the effective wheel radius.
-              double wheelRadius = (state.gyroDelta * DRIVE_BASE_RADIUS)
-                  / wheelDelta;
-
-              // Format and print the characterization results.
-              NumberFormat formatter = new DecimalFormat("#0.000");
-
-              System.out.println(
-                  "********** Wheel Radius Characterization Results **********");
-              System.out.println(
-                  "\tWheel Delta: "
-                      + formatter.format(wheelDelta)
-                      + " radians");
-              System.out.println(
-                  "\tGyro Delta: "
-                      + formatter.format(state.gyroDelta)
-                      + " radians");
-              System.out.println(
-                  "\tWheel Radius: "
-                      + formatter.format(wheelRadius)
-                      + " meters, "
-                      + formatter.format(Units.metersToInches(wheelRadius))
-                      + " inches");
-            })
-        .named("Wheel Radius Characterization");
-  }
-
-  /**
-   * Stores the measurements collected during wheel radius characterization.
-   */
-  private static class WheelRadiusCharacterizationState {
-    /** Initial wheel encoder positions. */
-    double[] positions = new double[4];
-
-    /** Robot heading recorded during the previous measurement cycle. */
-    Rotation2d lastAngle = Rotation2d.ZERO;
-
-    /** Accumulated absolute gyro angular displacement in radians. */
-    double gyroDelta = 0.0;
-  }
-
-  /**
-   * Creates a command that resets the drivetrain odometry to the specified pose.
-   *
-   * @param pose the new robot pose
-   * @return a command that resets the drivetrain odometry
-   */
-  public Command resetOdometry(Pose2d pose) {
-    return run(
-        coroutine -> {
-          setPose(pose);
-        })
-        .named("Reset Odometry to " + pose.toString());
-  }
-
-  /**
-   * Creates a command that resets the drivetrain odometry to the origin.
-   *
-   * @return a command that resets the drivetrain odometry to the origin
-   */
-  public Command resetOdometry() {
-    return resetOdometry(Pose2d.ZERO);
   }
 }
