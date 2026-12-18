@@ -1,4 +1,3 @@
-
 /* Copyright (c) 2027 - FRC 7563 Team Megazord https://megazord7563.com.br/
  *
  * Open Source Software; you can modify and/or share it under the terms of
@@ -8,29 +7,27 @@
 package br.com.megazord7563;
 
 import java.util.ArrayList;
+import java.util.List;
 
 import org.wpilib.command3.Scheduler;
 
 import br.com.megazord7563.constants.RobotConstants;
 import br.com.megazord7563.constants.RobotConstants.Mode;
-import br.com.megazord7563.constants.TunerConstants;
 import br.com.megazord7563.lib.framework.MechanismModel;
 import br.com.megazord7563.lib.framework.RobotDSModes;
 import br.com.megazord7563.lib.framework.RobotDSModes.DSMode;
 import br.com.megazord7563.mechanisms.drive.Drive;
-import br.com.megazord7563.mechanisms.drive.GyroIO;
-import br.com.megazord7563.mechanisms.drive.GyroIOPigeon2;
-import br.com.megazord7563.mechanisms.drive.ModuleIO;
-import br.com.megazord7563.mechanisms.drive.ModuleIOSim;
-import br.com.megazord7563.mechanisms.drive.ModuleIOTalonFX;
 
 /**
  * Container responsible for constructing, registering and managing robot mechanisms.
  *
- * <p>IO implementations are selected according to the configured robot mode:
- * real hardware, simulation or log replay.
+ * <p>Each mechanism builds itself through its own {@code create(Mode)} factory, which selects the
+ * IO implementations for the configured robot mode: real hardware, simulation or log replay. To add
+ * a mechanism, create it with its factory and pass it to {@link #register(MechanismModel)}.
  *
- * <p>Use {@link #getInstance()} to access the shared instance.
+ * <p>Use {@link #getInstance()} to access the shared instance. It must first be obtained in the
+ * {@code Robot} constructor (see {@code Robot#systems}), because the periodic callback is bound to
+ * the scope that is active when it is registered.
  */
 public final class Systems {
 
@@ -71,52 +68,35 @@ public final class Systems {
 
         simulation = currentMode == Mode.SIM;
 
-        switch (currentMode) {
-
-            case REAL:
-                // Real robot: instantiate hardware IO implementations.
-                drive = new Drive(
-                    new GyroIOPigeon2(),
-                    new ModuleIOTalonFX(TunerConstants.FrontLeft),
-                    new ModuleIOTalonFX(TunerConstants.FrontRight),
-                    new ModuleIOTalonFX(TunerConstants.BackLeft),
-                    new ModuleIOTalonFX(TunerConstants.BackRight));
-                break;
-
-            case SIM:
-                // Simulation: instantiate simulated IO implementations.
-                drive = new Drive(
-                    new GyroIO() {},
-                    new ModuleIOSim(TunerConstants.FrontLeft),
-                    new ModuleIOSim(TunerConstants.FrontRight),
-                    new ModuleIOSim(TunerConstants.BackLeft),
-                    new ModuleIOSim(TunerConstants.BackRight));
-                break;
-
-            default:
-                // Log replay: use empty IO implementations.
-                drive = new Drive(
-                    new GyroIO() {},
-                    new ModuleIO() {},
-                    new ModuleIO() {},
-                    new ModuleIO() {},
-                    new ModuleIO() {});
-                break;
-        }
-
-        register(drive);
+        drive = register(Drive.create(currentMode));
 
         // Register the system periodic callback.
         Scheduler.getDefault().addPeriodic(this::run);
     }
 
     /**
+     * Creates an instance with only the given mechanisms, without hardware or scheduler
+     * registration. Used by unit tests; {@link #getDrive()} returns {@code null}.
+     *
+     * @param simulation whether to run simulation callbacks
+     * @param testMechanisms mechanisms to register
+     */
+    Systems(boolean simulation, MechanismModel... testMechanisms) {
+        this.simulation = simulation;
+        this.drive = null;
+        mechanisms.addAll(List.of(testMechanisms));
+    }
+
+    /**
      * Registers a mechanism in the system.
      *
+     * @param <T> the mechanism type
      * @param mechanism the mechanism to register
+     * @return the same mechanism, so it can be assigned in one statement
      */
-    public void register(MechanismModel mechanism) {
+    public <T extends MechanismModel> T register(T mechanism) {
         mechanisms.add(mechanism);
+        return mechanism;
     }
 
     /**
@@ -139,8 +119,15 @@ public final class Systems {
 
     /** Runs all registered mechanisms and handles mode transitions. */
     public void run() {
+        run(RobotDSModes.getActiveMode());
+    }
 
-        DSMode currentMode = RobotDSModes.getActiveMode();
+    /**
+     * Runs one cycle for the given Driver Station mode.
+     *
+     * @param currentMode the mode to run in
+     */
+    void run(DSMode currentMode) {
 
         // Handle mode transitions before executing mechanism periodic methods.
         if (currentMode != lastMode) {

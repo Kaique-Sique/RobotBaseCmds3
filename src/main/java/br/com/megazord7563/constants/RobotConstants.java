@@ -4,24 +4,37 @@
  * the WPILib BSD license file in the root directory of this project.
  */
 
-
 package br.com.megazord7563.constants;
-
 
 import org.wpilib.framework.RobotBase;
 
 /**
- * This class defines general configs and runtime for be used on advantageKit. when running
- * on a real controller Mode is always equeal real. 
- * Change the value of "simMode" to switch between "sim" (physics sim) and "replay"
- * (log replay from a file).
+ * General configuration and runtime mode, used by AdvantageKit.
+ *
+ * <p>When running on a real robot the mode is always {@link Mode#REAL}. Change the value of {@link
+ * #SIM_MODE} to switch between {@link Mode#SIM} (physics simulation) and {@link Mode#REPLAY} (log
+ * replay from a file).
  */
 public final class RobotConstants {
+  private RobotConstants() {}
+
+  /** Mode used when the code is not running on a real robot. */
   public static final Mode SIM_MODE = Mode.SIM;
+
+  /** Mode the code is running in: always REAL on a robot, {@link #SIM_MODE} otherwise. */
   public static final Mode CURRENT_MODE = RobotBase.isReal() ? Mode.REAL : SIM_MODE;
+
+  /**
+   * Robot loop period in seconds. It is passed to the robot base class in {@code Robot()}, and also
+   * used for discretization, the PathPlanner controller and the simulation step, so all of them
+   * stay in sync with the real loop.
+   */
   public static final double LOOP_PERIOD_SECS = 0.01;
+
+  /** Driver controller USB port. */
   public static final int DRIVER_CONTROLLER_PORT = 0;
 
+  /** Robot execution modes. */
   public static enum Mode {
     /** Running on a real robot. */
     REAL,

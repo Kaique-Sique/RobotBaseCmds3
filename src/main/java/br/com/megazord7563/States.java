@@ -23,9 +23,6 @@ import org.wpilib.math.numbers.N3;
 /**
  * Single source of truth for the robot pose and velocity. The drive subsystem feeds odometry
  * samples, vision feeds measurements, and everything else reads from here.
- *
- * <p>Must not depend on RobotSystems: Drive uses this class while RobotSystems is still being
- * constructed.
  */
 public class States {
   private static States instance;

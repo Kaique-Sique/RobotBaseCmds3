@@ -58,7 +58,7 @@ import org.wpilib.util.UsageReporting;
  *   <li>Read the sensors (gyro and modules) every cycle and process the odometry samples collected
  *       by the {@link PhoenixOdometryThread}.
  *   <li>Feed {@link States} with odometry and measured velocity. {@code Drive} does <b>not</b>
- *       keep its own pose estimator: {@code RobotState} is the single source of truth for the robot
+ *       keep its own pose estimator: {@code States} is the single source of truth for the robot
  *       pose.
  *   <li>Configure the PathPlanner AutoBuilder and the SysId routines.
  * </ul>
@@ -66,9 +66,9 @@ import org.wpilib.util.UsageReporting;
  * <p>Pose data flow:
  *
  * <pre>
- *   modules + gyro ------(Drive.periodic)------> RobotState.addOdometryMeasurement
- *   vision --------------------------------------> RobotState.addVisionMeasurement
- *   rest of the code <---------------------------- RobotState.getRobotPose
+ *   modules + gyro ------(Drive.periodic)------> States.addOdometryMeasurement
+ *   vision --------------------------------------> States.addVisionMeasurement
+ *   rest of the code <---------------------------- States.getRobotPose
  * </pre>
  *
  * <p>Commands v3 does not call {@code periodic()} automatically, so the constructor registers it
@@ -140,7 +140,7 @@ public class Drive implements MechanismModel {
 
   /**
    * Robot heading from the gyro. Without a gyro, it is integrated from the kinematics. It is also
-   * the value sent to RobotState as the gyro reading.
+   * the value sent to States as the gyro reading.
    */
   private Rotation2d rawGyroRotation = Rotation2d.ZERO;
 
@@ -179,7 +179,7 @@ public class Drive implements MechanismModel {
     // Start the thread that collects high-frequency odometry
     PhoenixOdometryThread.getInstance().start();
 
-    // Configure the PathPlanner AutoBuilder. Pose and reset go through RobotState.
+    // Configure the PathPlanner AutoBuilder. Pose and reset go through States.
     AutoBuilder.configure(
         this::getPose,
         this::setPose,
@@ -217,6 +217,36 @@ public class Drive implements MechanismModel {
   }
 
   /**
+   * Creates the drive with the IO implementations that match the robot mode: real hardware,
+   * physics simulation, or empty IO for log replay.
+   *
+   * @param mode configured robot execution mode
+   * @return a new {@code Drive}
+   */
+  public static Drive create(Mode mode) {
+    return switch (mode) {
+      case REAL ->
+          new Drive(
+              new GyroIOPigeon2(),
+              new ModuleIOTalonFX(TunerConstants.FrontLeft),
+              new ModuleIOTalonFX(TunerConstants.FrontRight),
+              new ModuleIOTalonFX(TunerConstants.BackLeft),
+              new ModuleIOTalonFX(TunerConstants.BackRight));
+      case SIM ->
+          new Drive(
+              new GyroIO() {},
+              new ModuleIOSim(TunerConstants.FrontLeft),
+              new ModuleIOSim(TunerConstants.FrontRight),
+              new ModuleIOSim(TunerConstants.BackLeft),
+              new ModuleIOSim(TunerConstants.BackRight));
+      case REPLAY ->
+          new Drive(
+              new GyroIO() {}, new ModuleIO() {}, new ModuleIO() {}, new ModuleIO() {},
+              new ModuleIO() {});
+    };
+  }
+
+  /**
    * Periodic cycle: reads the sensors, stops the modules if the robot is disabled and sends the
    * odometry samples to {@link States}.
    */
@@ -234,7 +264,7 @@ public class Drive implements MechanismModel {
       odometryLock.unlock();
     }
 
-    // WPILib's RobotState has the same simple name as ours, so it is fully qualified here
+    // Fully qualified: this is WPILib's Driver Station RobotState, not our pose holder (States)
     if (org.wpilib.driverstation.RobotState.isDisabled()) {
       // Stop the modules while the robot is disabled
       for (var module : modules) {
@@ -247,7 +277,7 @@ public class Drive implements MechanismModel {
           "SwerveModuleVelocities/SetpointsOptimized", new SwerveModuleVelocity[] {});
     }
 
-    // Feed odometry into RobotState (single source of truth for the pose).
+    // Feed odometry into States (single source of truth for the pose).
     // All signals are sampled together, so module 0's timestamps apply to every module.
     double[] sampleTimestamps = modules[0].getOdometryTimestamps();
     int sampleCount = sampleTimestamps.length;
@@ -273,7 +303,7 @@ public class Drive implements MechanismModel {
         rawGyroRotation = rawGyroRotation.plus(new Rotation2d(twist.dtheta));
       }
 
-      // Hand the sample to RobotState
+      // Hand the sample to States
       States.getInstance()
           .addOdometryMeasurement(sampleTimestamps[i], rawGyroRotation, modulePositions);
     }
@@ -416,18 +446,18 @@ public class Drive implements MechanismModel {
     return output;
   }
 
-  /** Returns the current estimated pose (from RobotState). */
+  /** Returns the current estimated pose (from States). */
   public Pose2d getPose() {
     return States.getInstance().getRobotPose();
   }
 
-  /** Returns the current estimated rotation (from RobotState). */
+  /** Returns the current estimated rotation (from States). */
   public Rotation2d getRotation() {
     return States.getInstance().getRobotRotation();
   }
 
   /**
-   * Resets the robot pose. Drive supplies the gyro and module readings that RobotState needs to
+   * Resets the robot pose. Drive supplies the gyro and module readings that States needs to
    * reset the estimator.
    *
    * @param pose new pose, in field coordinates
@@ -437,8 +467,8 @@ public class Drive implements MechanismModel {
   }
 
   /**
-   * Adds a timestamped vision measurement. This only forwards to RobotState; ideally vision should
-   * call RobotState directly.
+   * Adds a timestamped vision measurement. This only forwards to States; ideally vision should
+   * call States directly.
    *
    * @param visionRobotPoseMeters robot pose measured by vision
    * @param timestampSeconds capture time (s)
@@ -464,7 +494,7 @@ public class Drive implements MechanismModel {
 
   /**
    * Returns the position of each module relative to the robot center, in order FL, FR, BL, BR. It is
-   * static because RobotState and the PathPlanner constants need it before a Drive instance exists.
+   * static because States and the PathPlanner constants need it before a Drive instance exists.
    */
   public static Translation2d[] getModuleTranslations() {
     return new Translation2d[] {

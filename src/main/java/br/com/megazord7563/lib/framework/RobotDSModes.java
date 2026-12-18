@@ -56,27 +56,48 @@ public final class RobotDSModes {
     }
 
     /**
-     * Gets the current enabled Driver Station mode.
+     * Gets the current Driver Station mode.
+     *
+     * <p>If the robot is enabled in a state that matches no known mode ("none"), the robot is
+     * treated as {@link DSMode#DISABLED}, so mechanisms never run enabled in an unknown mode.
      *
      * @return the current Driver Station mode, or DISABLED if the robot is not enabled
      */
     public static DSMode getActiveMode() {
-        if (!RobotState.isEnabled()) {
+        return resolve(
+            RobotState.isEnabled(),
+            RobotState.isAutonomousEnabled(),
+            RobotState.isTeleopEnabled(),
+            RobotState.isUtilityEnabled());
+    }
+
+    /**
+     * Maps Driver Station flags to a mode. It has no hardware dependency, so it can be unit tested.
+     *
+     * @param enabled whether the robot is enabled
+     * @param autonomous whether autonomous is enabled
+     * @param teleop whether teleop is enabled
+     * @param utility whether utility is enabled
+     * @return the matching mode; DISABLED when not enabled or when no known mode matches
+     */
+    public static DSMode resolve(boolean enabled, boolean autonomous, boolean teleop, boolean utility) {
+        if (!enabled) {
             return DSMode.DISABLED;
         }
 
-        if (RobotState.isAutonomousEnabled()) {
+        if (autonomous) {
             return DSMode.AUTONOMOUS;
         }
 
-        if (RobotState.isTeleopEnabled()) {
+        if (teleop) {
             return DSMode.TELEOP;
         }
 
-        if (RobotState.isUtilityEnabled()) {
+        if (utility) {
             return DSMode.UTILITY;
         }
 
+        // Enabled, but no known mode ("none"): affirm DISABLED.
         return DSMode.DISABLED;
     }
 }

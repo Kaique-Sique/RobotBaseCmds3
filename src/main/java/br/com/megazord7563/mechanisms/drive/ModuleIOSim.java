@@ -102,8 +102,8 @@ public class ModuleIOSim implements ModuleIO {
     inputs.turnAppliedVolts = turnAppliedVolts;
     inputs.turnCurrentAmps = Math.abs(turnSim.getCurrentDraw());
 
-    // Update odometry inputs (50Hz because high-frequency odometry in sim doesn't
-    // matter)
+    // Update odometry inputs: one sample per robot loop cycle, because
+    // high-frequency odometry in sim doesn't matter
     inputs.odometryTimestamps = new double[] {Timer.getMonotonicTimestamp()};
     inputs.odometryDrivePositionsRad = new double[] {inputs.drivePositionRad};
     inputs.odometryTurnPositions = new Rotation2d[] {inputs.turnPosition};
