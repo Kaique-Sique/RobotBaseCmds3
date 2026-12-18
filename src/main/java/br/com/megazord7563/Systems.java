@@ -13,17 +13,24 @@ import org.wpilib.command3.Scheduler;
 
 import br.com.megazord7563.constants.RobotConstants;
 import br.com.megazord7563.constants.RobotConstants.Mode;
+import br.com.megazord7563.constants.TunerConstants;
 import br.com.megazord7563.lib.framework.MechanismModel;
 import br.com.megazord7563.lib.framework.RobotDSModes;
 import br.com.megazord7563.lib.framework.RobotDSModes.DSMode;
 import br.com.megazord7563.mechanisms.drive.Drive;
+import br.com.megazord7563.mechanisms.drive.GyroIO;
+import br.com.megazord7563.mechanisms.drive.GyroIOPigeon2;
+import br.com.megazord7563.mechanisms.drive.ModuleIO;
+import br.com.megazord7563.mechanisms.drive.ModuleIOSim;
+import br.com.megazord7563.mechanisms.drive.ModuleIOTalonFX;
 
 /**
  * Container responsible for constructing, registering and managing robot mechanisms.
  *
- * <p>Each mechanism builds itself through its own {@code create(Mode)} factory, which selects the
- * IO implementations for the configured robot mode: real hardware, simulation or log replay. To add
- * a mechanism, create it with its factory and pass it to {@link #register(MechanismModel)}.
+ * <p>Each mechanism is built by a private factory method in this class ({@code createDrive}, for
+ * example), which selects the IO implementations for the configured robot mode: real hardware,
+ * simulation or log replay. To add a mechanism, write its factory here and pass the result to
+ * {@link #register(MechanismModel)}.
  *
  * <p>Use {@link #getInstance()} to access the shared instance. It must first be obtained in the
  * {@code Robot} constructor (see {@code Robot#systems}), because the periodic callback is bound to
@@ -68,7 +75,7 @@ public final class Systems {
 
         simulation = currentMode == Mode.SIM;
 
-        drive = register(Drive.create(currentMode));
+        drive = register(createDrive(currentMode));
 
         // Register the system periodic callback.
         Scheduler.getDefault().addPeriodic(this::run);
@@ -85,6 +92,40 @@ public final class Systems {
         this.simulation = simulation;
         this.drive = null;
         mechanisms.addAll(List.of(testMechanisms));
+    }
+
+    /**
+     * Creates the swerve drive with the IO implementations that match the robot mode.
+     *
+     * @param mode robot mode: real hardware, physics simulation or log replay
+     * @return the new drive
+     */
+    private static Drive createDrive(Mode mode) {
+        return switch (mode) {
+            // Real robot: hardware IO implementations.
+            case REAL -> new Drive(
+                new GyroIOPigeon2(),
+                new ModuleIOTalonFX(TunerConstants.FrontLeft),
+                new ModuleIOTalonFX(TunerConstants.FrontRight),
+                new ModuleIOTalonFX(TunerConstants.BackLeft),
+                new ModuleIOTalonFX(TunerConstants.BackRight));
+
+            // Simulation: simulated IO implementations.
+            case SIM -> new Drive(
+                new GyroIO() {},
+                new ModuleIOSim(TunerConstants.FrontLeft),
+                new ModuleIOSim(TunerConstants.FrontRight),
+                new ModuleIOSim(TunerConstants.BackLeft),
+                new ModuleIOSim(TunerConstants.BackRight));
+
+            // Log replay: empty IO implementations.
+            case REPLAY -> new Drive(
+                new GyroIO() {},
+                new ModuleIO() {},
+                new ModuleIO() {},
+                new ModuleIO() {},
+                new ModuleIO() {});
+        };
     }
 
     /**

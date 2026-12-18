@@ -9,29 +9,39 @@ package br.com.megazord7563.mechanisms.drive;
 import static org.wpilib.units.Units.*;
 
 import br.com.megazord7563.States;
+import br.com.megazord7563.constants.DriveConstants;
+import br.com.megazord7563.constants.DriveConstants.DriveSpeedMode;
 import br.com.megazord7563.constants.RobotConstants;
 import br.com.megazord7563.constants.RobotConstants.Mode;
-import br.com.megazord7563.lib.framework.MechanismModel;
 import br.com.megazord7563.constants.TunerConstants;
-
+import br.com.megazord7563.lib.framework.MechanismModel;
+import br.com.megazord7563.util.LocalADStarAK;
+import choreo.Choreo;
+import choreo.trajectory.Trajectory;
+import choreo.trajectory.SwerveSample;
 import com.pathplanner.lib.command3.AutoBuilder;
+import com.pathplanner.lib.command3.PathfindingCommand;
 import com.pathplanner.lib.config.ModuleConfig;
 import com.pathplanner.lib.config.PIDConstants;
 import com.pathplanner.lib.config.RobotConfig;
 import com.pathplanner.lib.controllers.PPHolonomicDriveController;
-import com.pathplanner.lib.pathfinding.LocalADStar;
+import com.pathplanner.lib.path.PathConstraints;
+import com.pathplanner.lib.path.PathPlannerPath;
 import com.pathplanner.lib.pathfinding.Pathfinding;
 import com.pathplanner.lib.util.PathPlannerLogging;
-
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.Optional;
+import java.util.function.Supplier;
 import org.littletonrobotics.junction.AutoLogOutput;
 import org.littletonrobotics.junction.Logger;
 import org.wpilib.command3.Command;
 import org.wpilib.command3.Scheduler;
 import org.wpilib.command3.sysid.SysIdRoutine;
 import org.wpilib.driverstation.Alliance;
+import org.wpilib.driverstation.DriverStationErrors;
 import org.wpilib.driverstation.MatchState;
+import org.wpilib.math.controller.PIDController;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
@@ -44,6 +54,7 @@ import org.wpilib.math.linalg.Matrix;
 import org.wpilib.math.numbers.N1;
 import org.wpilib.math.numbers.N3;
 import org.wpilib.math.system.DCMotor;
+import org.wpilib.system.Timer;
 import org.wpilib.util.Alert;
 import org.wpilib.util.UsageReporting;
 
@@ -58,7 +69,7 @@ import org.wpilib.util.UsageReporting;
  *   <li>Read the sensors (gyro and modules) every cycle and process the odometry samples collected
  *       by the {@link PhoenixOdometryThread}.
  *   <li>Feed {@link States} with odometry and measured velocity. {@code Drive} does <b>not</b>
- *       keep its own pose estimator: {@code States} is the single source of truth for the robot
+ *       keep its own pose estimator: {@code RobotState} is the single source of truth for the robot
  *       pose.
  *   <li>Configure the PathPlanner AutoBuilder and the SysId routines.
  * </ul>
@@ -66,9 +77,9 @@ import org.wpilib.util.UsageReporting;
  * <p>Pose data flow:
  *
  * <pre>
- *   modules + gyro ------(Drive.periodic)------> States.addOdometryMeasurement
- *   vision --------------------------------------> States.addVisionMeasurement
- *   rest of the code <---------------------------- States.getRobotPose
+ *   modules + gyro ------(Drive.periodic)------> RobotState.addOdometryMeasurement
+ *   vision --------------------------------------> RobotState.addVisionMeasurement
+ *   rest of the code <---------------------------- RobotState.getRobotPose
  * </pre>
  *
  * <p>Commands v3 does not call {@code periodic()} automatically, so the constructor registers it
@@ -115,6 +126,17 @@ public class Drive implements MechanismModel {
           1),
       getModuleTranslations());
 
+  // Choreo trajectory feedback controllers. Gains should be tuned on the robot.
+  /** X position feedback for Choreo trajectories. */
+  private final PIDController choreoXController =
+      new PIDController(5.0, 0.0, 0.0, RobotConstants.LOOP_PERIOD_SECS);
+  /** Y position feedback for Choreo trajectories. */
+  private final PIDController choreoYController =
+      new PIDController(5.0, 0.0, 0.0, RobotConstants.LOOP_PERIOD_SECS);
+  /** Heading feedback for Choreo trajectories. */
+  private final PIDController choreoHeadingController =
+      new PIDController(9.0, 0.0, 0.0, RobotConstants.LOOP_PERIOD_SECS);
+
   /**
    * Lock shared with the odometry thread. Ensures the reads in {@code periodic()} are not
    * interrupted by new samples in the middle of a cycle.
@@ -140,7 +162,7 @@ public class Drive implements MechanismModel {
 
   /**
    * Robot heading from the gyro. Without a gyro, it is integrated from the kinematics. It is also
-   * the value sent to States as the gyro reading.
+   * the value sent to RobotState as the gyro reading.
    */
   private Rotation2d rawGyroRotation = Rotation2d.ZERO;
 
@@ -152,8 +174,11 @@ public class Drive implements MechanismModel {
       new SwerveModulePosition()
   };
 
+  /** Current driver speed preset. */
+  private DriveSpeedMode currentDriveSpeedMode = DriveSpeedMode.FAST;
+
   /**
-   * Creates the drive and configures PathPlanner, SysId and the odometry thread.
+   * Creates the drive and configures PathPlanner, Choreo, SysId and the odometry thread.
    *
    * @param gyroIO gyro IO
    * @param flModuleIO front-left module IO
@@ -173,13 +198,15 @@ public class Drive implements MechanismModel {
     modules[2] = new Module(blModuleIO, 2, TunerConstants.BackLeft);
     modules[3] = new Module(brModuleIO, 3, TunerConstants.BackRight);
 
+    choreoHeadingController.enableContinuousInput(-Math.PI, Math.PI);
+
     // Usage reporting for the AdvantageKit swerve template
     UsageReporting.reportUsage("AdvantageKit/Template/TalonFXSwerve", "");
 
     // Start the thread that collects high-frequency odometry
     PhoenixOdometryThread.getInstance().start();
 
-    // Configure the PathPlanner AutoBuilder. Pose and reset go through States.
+    // Configure the PathPlanner AutoBuilder. Pose and reset go through RobotState.
     AutoBuilder.configure(
         this::getPose,
         this::setPose,
@@ -193,7 +220,8 @@ public class Drive implements MechanismModel {
         // Mirror paths when we are on the red alliance
         () -> MatchState.getAlliance().orElse(Alliance.BLUE) == Alliance.RED,
         this);
-    Pathfinding.setPathfinder(new LocalADStar());
+    // AdvantageKit-compatible pathfinder: logs its results so pathfinding can be replayed
+    Pathfinding.setPathfinder(new LocalADStarAK());
 
     // Log the active path and the target pose from PathPlanner
     PathPlannerLogging.setLogActivePathCallback(
@@ -217,36 +245,6 @@ public class Drive implements MechanismModel {
   }
 
   /**
-   * Creates the drive with the IO implementations that match the robot mode: real hardware,
-   * physics simulation, or empty IO for log replay.
-   *
-   * @param mode configured robot execution mode
-   * @return a new {@code Drive}
-   */
-  public static Drive create(Mode mode) {
-    return switch (mode) {
-      case REAL ->
-          new Drive(
-              new GyroIOPigeon2(),
-              new ModuleIOTalonFX(TunerConstants.FrontLeft),
-              new ModuleIOTalonFX(TunerConstants.FrontRight),
-              new ModuleIOTalonFX(TunerConstants.BackLeft),
-              new ModuleIOTalonFX(TunerConstants.BackRight));
-      case SIM ->
-          new Drive(
-              new GyroIO() {},
-              new ModuleIOSim(TunerConstants.FrontLeft),
-              new ModuleIOSim(TunerConstants.FrontRight),
-              new ModuleIOSim(TunerConstants.BackLeft),
-              new ModuleIOSim(TunerConstants.BackRight));
-      case REPLAY ->
-          new Drive(
-              new GyroIO() {}, new ModuleIO() {}, new ModuleIO() {}, new ModuleIO() {},
-              new ModuleIO() {});
-    };
-  }
-
-  /**
    * Periodic cycle: reads the sensors, stops the modules if the robot is disabled and sends the
    * odometry samples to {@link States}.
    */
@@ -264,7 +262,7 @@ public class Drive implements MechanismModel {
       odometryLock.unlock();
     }
 
-    // Fully qualified: this is WPILib's Driver Station RobotState, not our pose holder (States)
+    // WPILib's RobotState has the same simple name as ours, so it is fully qualified here
     if (org.wpilib.driverstation.RobotState.isDisabled()) {
       // Stop the modules while the robot is disabled
       for (var module : modules) {
@@ -277,7 +275,7 @@ public class Drive implements MechanismModel {
           "SwerveModuleVelocities/SetpointsOptimized", new SwerveModuleVelocity[] {});
     }
 
-    // Feed odometry into States (single source of truth for the pose).
+    // Feed odometry into RobotState (single source of truth for the pose).
     // All signals are sampled together, so module 0's timestamps apply to every module.
     double[] sampleTimestamps = modules[0].getOdometryTimestamps();
     int sampleCount = sampleTimestamps.length;
@@ -303,9 +301,13 @@ public class Drive implements MechanismModel {
         rawGyroRotation = rawGyroRotation.plus(new Rotation2d(twist.dtheta));
       }
 
-      // Hand the sample to States
+      // Hand the sample to RobotState. The gyro is fed WITHOUT any alliance offset: setPose()
+      // resets the estimator with rawGyroRotation, so a constant offset here would make the pose
+      // heading jump after the first update. The alliance flip for driver control belongs only in
+      // the joystick drive command.
       States.getInstance()
-          .addOdometryMeasurement(sampleTimestamps[i], rawGyroRotation, modulePositions);
+          .addOdometryMeasurement(
+              sampleTimestamps[i], rawGyroRotation, toEstimatorPositions(modulePositions));
     }
 
     // Publish the measured chassis velocity (robot-relative)
@@ -340,6 +342,166 @@ public class Drive implements MechanismModel {
 
     // Log the optimized setpoints
     Logger.recordOutput("SwerveModuleVelocities/SetpointsOptimized", optimizedVelocities);
+  }
+
+  /**
+   * Returns the command used to warm up PathPlanner path following and pathfinding. Schedule it
+   * once during robot init to avoid a delay on the first real path.
+   */
+  public Command pathPlannerWarmupCmd() {
+    return PathfindingCommand.warmupCommand();
+  }
+
+  /** Returns true when blue-origin Choreo trajectories must be mirrored (red alliance). */
+  private static boolean choreoMirrorForRed() {
+    return MatchState.getAlliance().orElse(Alliance.BLUE) == Alliance.RED;
+  }
+
+  /**
+   * Returns a command that resets odometry to the starting pose of a Choreo trajectory. The pose is
+   * mirrored for the red alliance.
+   */
+  public Command choreoResetOdometry(String trajectoryName) {
+    return run(coroutine -> {
+          Optional<Trajectory<SwerveSample>> trajectory = Choreo.loadTrajectory(trajectoryName);
+          trajectory
+              .flatMap(t -> t.getInitialPose(choreoMirrorForRed()))
+              .ifPresent(this::setPose);
+        })
+        .named("ChoreoResetOdometry_" + trajectoryName);
+  }
+
+  /**
+   * Returns a command that follows the named Choreo trajectory (loaded from
+   * src/main/deploy/choreo) and stops the drive afterwards. Blue-origin trajectories are mirrored
+   * automatically on the red alliance. The trajectory is loaded when the command starts. It ends
+   * when the trajectory time has elapsed, and does nothing if the file cannot be loaded.
+   *
+   * <p>This uses ChoreoLib's low-level API: the published ChoreoLib 2027 alpha only ships the
+   * AutoFactory/AutoRoutine classes for Commands v2, so event markers are not handled here.
+   */
+  public Command choreoTrajectoryCmd(String trajectoryName) {
+    return run(coroutine -> {
+          Optional<Trajectory<SwerveSample>> loaded = Choreo.loadTrajectory(trajectoryName);
+          if (loaded.isEmpty()) {
+            return; // Choreo already reported the missing/invalid file
+          }
+          Trajectory<SwerveSample> trajectory = loaded.get();
+          boolean mirror = choreoMirrorForRed();
+          double startTime = Timer.getTimestamp();
+          double elapsed = 0.0;
+          while (elapsed <= trajectory.getTotalTime()) {
+            Optional<SwerveSample> sample = trajectory.sampleAt(elapsed, mirror);
+            if (sample.isEmpty()) {
+              break;
+            }
+            followTrajectoryChoreo(sample.get());
+            coroutine.yield();
+            elapsed = Timer.getTimestamp() - startTime;
+          }
+        })
+        .whenExited(this::stop)
+        .named("ChoreoTrajectory_" + trajectoryName);
+  }
+
+  /**
+   * Follows a Choreo swerve sample using field-relative feedforward and pose feedback.
+   *
+   * <p>Choreo samples are expressed in the field coordinate frame. The corrected field-relative
+   * velocities are converted to robot-relative before being passed to runVelocity().
+   */
+  public void followTrajectoryChoreo(SwerveSample sample) {
+    Pose2d currentPose = getPose();
+
+    double vx = sample.vx + choreoXController.calculate(currentPose.getX(), sample.x);
+    double vy = sample.vy + choreoYController.calculate(currentPose.getY(), sample.y);
+    double omega =
+        sample.omega
+            + choreoHeadingController.calculate(
+                currentPose.getRotation().getRadians(), sample.heading);
+
+    ChassisVelocities fieldVelocities = new ChassisVelocities(vx, vy, omega);
+    ChassisVelocities robotVelocities = fieldVelocities.toRobotRelative(currentPose.getRotation());
+
+    Logger.recordOutput(
+        "Choreo/DesiredPose", new Pose2d(sample.x, sample.y, new Rotation2d(sample.heading)));
+    Logger.recordOutput("Choreo/CurrentPose", currentPose);
+    Logger.recordOutput("Choreo/FieldRelativeVelocities", fieldVelocities);
+
+    runVelocity(robotVelocities);
+  }
+
+  /**
+   * Pathfinds to a specific pose using PathPlanner. The pose is read when the command starts, not
+   * when it is created. It is NOT mirrored for the red alliance, so the supplier must already
+   * return the correct pose in blue-origin field coordinates.
+   *
+   * @param poseSupplier supplies the target pose
+   * @param maxSpeed maximum linear velocity in meters/sec
+   * @param maxAcceleration maximum linear acceleration in meters/sec^2
+   * @return the pathfinding command
+   */
+  public Command pathfindToPose(
+      Supplier<Pose2d> poseSupplier, double maxSpeed, double maxAcceleration) {
+    PathConstraints constraints =
+        new PathConstraints(maxSpeed, maxAcceleration, 2 * Math.PI, 3 * Math.PI);
+
+    // The pathfinding command needs the pose when it is built, so build it when this one starts
+    return run(coroutine ->
+            coroutine.await(AutoBuilder.pathfindToPose(poseSupplier.get(), constraints, 0.0)))
+        .named("PathfindToPose");
+  }
+
+  /**
+   * Pathfinds to the start of a PathPlanner path file, then follows it. The robot configuration was
+   * already given to AutoBuilder in the constructor, so it is not reloaded here.
+   *
+   * @param pathName path file name, without extension
+   * @return the path command, or a no-op command if the file cannot be loaded
+   */
+  public Command pathfindThenFollow(String pathName) {
+    try {
+      PathPlannerPath path = PathPlannerPath.fromPathFile(pathName);
+      PathConstraints constraints = new PathConstraints(1.0, 1.0, Math.PI, Math.PI);
+
+      return AutoBuilder.pathfindThenFollowPath(path, constraints);
+    } catch (Exception e) {
+      DriverStationErrors.reportError(
+          "Failed to load PathPlanner path '" + pathName + "': " + e.getMessage(),
+          e.getStackTrace());
+      return Command.noRequirements(coroutine -> {}).named("PathfindThenFollow_NoPath");
+    }
+  }
+
+  /**
+   * Follows a PathPlanner path file.
+   *
+   * @param pathName path file name, without extension
+   * @return the path command, or a no-op command if the file cannot be loaded
+   */
+  public Command followPath(String pathName) {
+    try {
+      PathPlannerPath path = PathPlannerPath.fromPathFile(pathName);
+
+      return AutoBuilder.followPath(path);
+    } catch (Exception e) {
+      DriverStationErrors.reportError(
+          "Failed to load PathPlanner path '" + pathName + "': " + e.getMessage(),
+          e.getStackTrace());
+      return Command.noRequirements(coroutine -> {}).named("FollowPath_NoPath");
+    }
+  }
+
+  /**
+   * Ends the current path: cancels the commands using the drive, removes any PathPlanner feedback
+   * overrides and stops the robot.
+   */
+  public void endPath() {
+    for (Command command : getRunningCommands()) {
+      getRegisteredScheduler().cancel(command);
+    }
+    PPHolonomicDriveController.clearFeedbackOverrides();
+    stop();
   }
 
   /**
@@ -411,7 +573,7 @@ public class Drive implements MechanismModel {
   }
 
   /** Returns the measured module positions (turn angle and distance traveled). */
-  private SwerveModulePosition[] getModulePositions() {
+  public SwerveModulePosition[] getModulePositions() {
     SwerveModulePosition[] positions = new SwerveModulePosition[4];
     for (int i = 0; i < 4; i++) {
       positions[i] = modules[i].getPosition();
@@ -421,7 +583,7 @@ public class Drive implements MechanismModel {
 
   /** Returns the measured chassis velocity, robot-relative. */
   @AutoLogOutput(key = "SwerveChassisVelocities/Measured")
-  private ChassisVelocities getChassisVelocities() {
+  public ChassisVelocities getChassisVelocities() {
     return kinematics.toChassisVelocities(getModuleVelocities());
   }
 
@@ -446,29 +608,57 @@ public class Drive implements MechanismModel {
     return output;
   }
 
-  /** Returns the current estimated pose (from States). */
+  /** Returns the current estimated pose (from RobotState). */
+  @AutoLogOutput(key = "Odometry/Robot")
   public Pose2d getPose() {
     return States.getInstance().getRobotPose();
   }
 
-  /** Returns the current estimated rotation (from States). */
+  /** Returns the current estimated rotation (from RobotState). */
   public Rotation2d getRotation() {
     return States.getInstance().getRobotRotation();
   }
 
   /**
-   * Resets the robot pose. Drive supplies the gyro and module readings that States needs to
+   * Resets the robot pose. Drive supplies the gyro and module readings that RobotState needs to
    * reset the estimator.
    *
    * @param pose new pose, in field coordinates
    */
   public void setPose(Pose2d pose) {
-    States.getInstance().resetPose(rawGyroRotation, getModulePositions(), pose);
+    choreoXController.reset();
+    choreoYController.reset();
+    choreoHeadingController.reset();
+    // Must use the same transformation as the odometry updates, otherwise the first update after a
+    // reset would see a huge wheel-distance jump.
+    States.getInstance()
+        .resetPose(rawGyroRotation, toEstimatorPositions(getModulePositions()), pose);
+  }
+
+  /** Returns the raw gyro rotation (without any alliance offset). */
+  public Rotation2d getRawGyroRotation() {
+    return rawGyroRotation;
   }
 
   /**
-   * Adds a timestamped vision measurement. This only forwards to States; ideally vision should
-   * call States directly.
+   * Module positions as the pose estimator must see them. With ODOMETRY_INVERT_TRANSLATION the
+   * wheel distance sign is flipped (same result as turning each module 180 degrees), which mirrors
+   * the estimated translation while leaving the gyro heading alone.
+   */
+  private static SwerveModulePosition[] toEstimatorPositions(SwerveModulePosition[] positions) {
+    if (!DriveConstants.ODOMETRY_INVERT_TRANSLATION) {
+      return positions;
+    }
+    SwerveModulePosition[] inverted = new SwerveModulePosition[positions.length];
+    for (int i = 0; i < positions.length; i++) {
+      inverted[i] = new SwerveModulePosition(-positions[i].distance, positions[i].angle);
+    }
+    return inverted;
+  }
+
+  /**
+   * Adds a timestamped vision measurement. This only forwards to RobotState; ideally vision should
+   * call RobotState directly.
    *
    * @param visionRobotPoseMeters robot pose measured by vision
    * @param timestampSeconds capture time (s)
@@ -494,7 +684,7 @@ public class Drive implements MechanismModel {
 
   /**
    * Returns the position of each module relative to the robot center, in order FL, FR, BL, BR. It is
-   * static because States and the PathPlanner constants need it before a Drive instance exists.
+   * static because RobotState and the PathPlanner constants need it before a Drive instance exists.
    */
   public static Translation2d[] getModuleTranslations() {
     return new Translation2d[] {
@@ -503,5 +693,22 @@ public class Drive implements MechanismModel {
         new Translation2d(TunerConstants.BackLeft.LocationX, TunerConstants.BackLeft.LocationY),
         new Translation2d(TunerConstants.BackRight.LocationX, TunerConstants.BackRight.LocationY)
     };
+  }
+
+  /** Returns the current driver speed preset. */
+  @AutoLogOutput(key = "DriveSpeedMode")
+  public DriveSpeedMode getCurrentDriveSpeedMode() {
+    return currentDriveSpeedMode;
+  }
+
+  /**
+   * Sets the driver speed preset.
+   *
+   * @param currentDriveSpeedMode the new preset
+   * @return the preset that was set
+   */
+  public DriveSpeedMode setCurrentDriveSpeedMode(DriveSpeedMode currentDriveSpeedMode) {
+    this.currentDriveSpeedMode = currentDriveSpeedMode;
+    return currentDriveSpeedMode;
   }
 }
