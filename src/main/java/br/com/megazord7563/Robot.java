@@ -105,5 +105,8 @@ public class Robot extends LoggedOpModeRobot {
 
         // Update robot state logging.
         States.getInstance().log();
+
+        // Update Mechinisms 3d logging
+        ReblitzMechanism3d.getInstance().log();
     }
 }

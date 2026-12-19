@@ -188,7 +188,7 @@ public class DriveCommands {
                                 drive,
                                 xSupplier.getAsDouble(),
                                 ySupplier.getAsDouble(),
-                                -omega * drive.getMaxAngularSpeedRadPerSec());
+                                -omega * drive.getMaxAngularSpeedRadPerSec() * drive.getCurrentDriveSpeedMode().getSpeedMultiplier());
 
                         // Required: hands control back to the scheduler until the next cycle.
                         coro.yield();
