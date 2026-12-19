@@ -60,8 +60,6 @@ public class Robot extends LoggedOpModeRobot {
         systems = Systems.getInstance();
         drive = systems.getDrive();
         intake = systems.getIntake();
-
-        Scheduler.getDefault().schedule(intake.getStateMachine());
     }
 
     /**

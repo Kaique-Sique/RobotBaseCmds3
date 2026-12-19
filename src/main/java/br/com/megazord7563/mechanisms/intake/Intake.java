@@ -281,6 +281,7 @@ public class Intake implements MechanismModel {
                 }
             }
 
+            io.setBrakeControl();
             io.resetPivotPosition(IntakeConstants.PIVOT_HOMED_RAD);
             io.setPivotPosition(IntakeConstants.PIVOT_HOMED_RAD);
             if (wantedState == WantedState.HOME) {

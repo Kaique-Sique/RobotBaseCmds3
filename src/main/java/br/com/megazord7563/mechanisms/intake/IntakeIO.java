@@ -67,9 +67,6 @@ public interface IntakeIO {
     /** Commands the rollers motor to run at the specified angular velocity in rad/s. */
     public default void setRollersVelocity(double velocityRadPerSec) {}
 
-    /** Commands the pivot motor to move to the specified angular position in radians. */
-    public default void setPivotPosition(Double positionRads) {}
-
     /** Enables brake neutral mode for the intake motors. */
     public default void setBrakeControl() {}
 

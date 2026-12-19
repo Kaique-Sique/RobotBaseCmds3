@@ -115,7 +115,7 @@ public final class IntakeConstants {
      * sign must move the arm toward the hard stop used for
      * {@link #PIVOT_HOMED_RAD}.
      */
-    public static final double PIVOT_HOMING_RAMP_RAD_PER_SEC = 0;
+    public static final double PIVOT_HOMING_RAMP_RAD_PER_SEC = -0.5; // CONFIRA O SINAL: deve ir em direcao ao batente de PIVOT_HOMED_RAD
 
     /**
      * Pivot speed below which the arm is considered stalled against the hard stop,

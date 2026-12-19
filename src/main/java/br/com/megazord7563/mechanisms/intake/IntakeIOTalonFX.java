@@ -187,16 +187,12 @@ public class IntakeIOTalonFX implements IntakeIO {
 
     /** Commands the pivot motor to a target mechanism angle in radians. */
     @Override
-    public void setPivotPosition(Double positionRads) {
-        if (positionRads == null) {
-            setPivotOpenLoop(0.0);
-            return;
-        }
+    public void setPivotPosition(double positionRad) {
         Phoenix6Util.checkErrorAndRetry(
                 () ->
                         pivotMotor.setControl(
                                 pivotPositionRequest.withPosition(
-                                        Units.radiansToRotations(positionRads))));
+                                        Units.radiansToRotations(positionRad))));
     }
 
         /** Overwrites the pivot encoder so the current physical position reads {@code positionRad}. */

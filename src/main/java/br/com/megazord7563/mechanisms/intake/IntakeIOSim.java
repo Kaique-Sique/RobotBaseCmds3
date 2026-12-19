@@ -121,19 +121,11 @@ public class IntakeIOSim implements IntakeIO {
         rollersTargetVelocity = velocityRadPerSec;
     }
 
-    /**
-     * Enables closed-loop position simulation for the pivot, or drops to neutral if
-     * {@code null}.
-     */
+    /** Enables closed-loop position simulation for the pivot. */
     @Override
-    public void setPivotPosition(Double positionRads) {
-        if (positionRads == null) {
-            pivotClosedLoop = false;
-            pivotAppliedVolts = 0.0;
-            return;
-        }
+    public void setPivotPosition(double positionRad) {
         pivotClosedLoop = true;
-        pivotTargetPositionRad = Math.clamp(positionRads, PIVOT_MIN_ANGLE_RAD, PIVOT_MAX_ANGLE_RAD);
+        pivotTargetPositionRad = Math.clamp(positionRad, PIVOT_MIN_ANGLE_RAD, PIVOT_MAX_ANGLE_RAD);
     }
 
     /**

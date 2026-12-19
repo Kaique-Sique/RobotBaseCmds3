@@ -68,15 +68,13 @@ public class DefaultTeleop implements OpMode {
 
     intakeButton.onTrue(
         Command.noRequirements(coro -> {
-          System.out.println("LEFT TRIGGER PRESSED");
           intake.setWantedState(WantedState.INTAKE);
         }).named("Intake run"));
 
     intakeButton.onFalse(
         Command.noRequirements(coro -> {
-          System.out.println("LEFT TRIGGER RELEASED");
-          intake.setWantedState(WantedState.IDLE);
-        }).named("Intake IDLE"));
+          intake.setWantedState(WantedState.DEPLOY);
+        }).named("Intake deploy"));
   }
 
   // Stop the drive when the robot is disabled
