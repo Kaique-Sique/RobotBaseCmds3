@@ -75,4 +75,10 @@ public interface IntakeIO {
 
     /** Enables coast neutral mode for the intake motors. */
     public default void setCoastControl() {}
+
+    /** Commands the pivot motor to move to the specified angular position in radians. */
+    public default void setPivotPosition(double positionRad) {}
+
+    /** Overwrites the pivot encoder so the current physical position reads {@code positionRad}. */
+    public default void resetPivotPosition(double positionRad) {}
 }

@@ -20,6 +20,7 @@ import org.wpilib.command3.Scheduler;
 import org.wpilib.command3.button.CommandGamepad;
 
 import br.com.megazord7563.mechanisms.drive.Drive;
+import br.com.megazord7563.mechanisms.intake.Intake;
 
 /**
  * Main robot class responsible for initializing and coordinating
@@ -40,6 +41,7 @@ public class Robot extends LoggedOpModeRobot {
      */
     public final Systems systems;
     public final Drive drive;
+    public final Intake intake;
 
     /**
      * Constructs the robot and initializes its systems.
@@ -57,6 +59,9 @@ public class Robot extends LoggedOpModeRobot {
 
         systems = Systems.getInstance();
         drive = systems.getDrive();
+        intake = systems.getIntake();
+
+        Scheduler.getDefault().schedule(intake.getStateMachine());
     }
 
     /**

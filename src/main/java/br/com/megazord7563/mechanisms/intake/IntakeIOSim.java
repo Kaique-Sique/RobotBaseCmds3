@@ -13,16 +13,17 @@ import org.wpilib.math.system.Models;
 import org.wpilib.simulation.DCMotorSim;
 import org.wpilib.simulation.SingleJointedArmSim;
 
-/** Physics-based simulation implementation of {@link IntakeIO} for WPILib 2027 alpha-8. */
+/**
+ * Physics-based simulation implementation of {@link IntakeIO} for WPILib 2027
+ * alpha-8.
+ */
 public class IntakeIOSim implements IntakeIO {
 
     private final DCMotorSim rollersSim;
     private final SingleJointedArmSim pivotSim;
 
-    private final PIDController rollersVelocityController =
-            new PIDController(ROLLERS_KP, 0.0, 0.0);
-    private final PIDController pivotPositionController =
-            new PIDController(PIVOT_KP, PIVOT_KI, PIVOT_KD);
+    private final PIDController rollersVelocityController = new PIDController(ROLLERS_KP, 0.0, 0.0);
+    private final PIDController pivotPositionController = new PIDController(PIVOT_KP, PIVOT_KI, PIVOT_KD);
     private final ArmFeedforward pivotFeedforward = new ArmFeedforward(0.0, PIVOT_KG, 0.0);
 
     private boolean rollersClosedLoop = false;
@@ -33,23 +34,23 @@ public class IntakeIOSim implements IntakeIO {
     private double pivotTargetPositionRad = PIVOT_STOWED_RAD;
     private double pivotAppliedVolts = 0.0;
 
-    /** Constructs the simulated roller and pivot plants from the intake constants. */
+    /**
+     * Constructs the simulated roller and pivot plants from the intake constants.
+     */
     public IntakeIOSim() {
-        var rollersPlant =
-                Models.singleJointedArmFromPhysicalConstants(
-                        ROLLERS_MOTOR_MODEL, ROLLERS_MOI_KG_M2, ROLLERS_GEAR_RATIO);
+        var rollersPlant = Models.singleJointedArmFromPhysicalConstants(
+                ROLLERS_MOTOR_MODEL, ROLLERS_MOI_KG_M2, ROLLERS_GEAR_RATIO);
         this.rollersSim = new DCMotorSim(rollersPlant, ROLLERS_MOTOR_MODEL);
 
-        this.pivotSim =
-                new SingleJointedArmSim(
-                        PIVOT_MOTOR_MODEL,
-                        PIVOT_GEAR_RATIO,
-                        PIVOT_MOI_KG_M2,
-                        PIVOT_LENGTH_METERS,
-                        PIVOT_MIN_ANGLE_RAD,
-                        PIVOT_MAX_ANGLE_RAD,
-                        true,
-                        PIVOT_STOWED_RAD);
+        this.pivotSim = new SingleJointedArmSim(
+                PIVOT_MOTOR_MODEL,
+                PIVOT_GEAR_RATIO,
+                PIVOT_MOI_KG_M2,
+                PIVOT_LENGTH_METERS,
+                PIVOT_MIN_ANGLE_RAD,
+                PIVOT_MAX_ANGLE_RAD,
+                true,
+                PIVOT_STOWED_RAD);
 
         pivotPositionController.setTolerance(PIVOT_TOLERANCE_RAD);
     }
@@ -59,15 +60,13 @@ public class IntakeIOSim implements IntakeIO {
     public void updateInputs(IntakeIOInputs inputs) {
         if (rollersClosedLoop) {
             double ffVolts = ROLLERS_KV * rollersTargetVelocity;
-            double pidVolts =
-                    rollersVelocityController.calculate(
-                            rollersSim.getAngularVelocity(), rollersTargetVelocity);
+            double pidVolts = rollersVelocityController.calculate(
+                    rollersSim.getAngularVelocity(), rollersTargetVelocity);
             rollersAppliedVolts = Math.clamp(ffVolts + pidVolts, -12.0, 12.0);
         }
 
         if (pivotClosedLoop) {
-            double pidVolts =
-                    pivotPositionController.calculate(pivotSim.getAngle(), pivotTargetPositionRad);
+            double pidVolts = pivotPositionController.calculate(pivotSim.getAngle(), pivotTargetPositionRad);
             double ffVolts = pivotFeedforward.calculate(pivotSim.getAngle(), 0.0);
             pivotAppliedVolts = Math.clamp(pidVolts + ffVolts, -12.0, 12.0);
         }
@@ -122,7 +121,10 @@ public class IntakeIOSim implements IntakeIO {
         rollersTargetVelocity = velocityRadPerSec;
     }
 
-    /** Enables closed-loop position simulation for the pivot, or drops to neutral if {@code null}. */
+    /**
+     * Enables closed-loop position simulation for the pivot, or drops to neutral if
+     * {@code null}.
+     */
     @Override
     public void setPivotPosition(Double positionRads) {
         if (positionRads == null) {
@@ -131,15 +133,30 @@ public class IntakeIOSim implements IntakeIO {
             return;
         }
         pivotClosedLoop = true;
-        pivotTargetPositionRad =
-                Math.clamp(positionRads, PIVOT_MIN_ANGLE_RAD, PIVOT_MAX_ANGLE_RAD);
+        pivotTargetPositionRad = Math.clamp(positionRads, PIVOT_MIN_ANGLE_RAD, PIVOT_MAX_ANGLE_RAD);
     }
 
-    /** No-op in simulation; kept for IO parity. */
+    /**
+     * No-op in simulation: the simulated pivot encoder is absolute and the arm
+     * stops at {@code
+     * PIVOT_MIN_ANGLE_RAD}, which is the same angle homing assigns via
+     * {@code PIVOT_HOMED_RAD}.
+     */
     @Override
-    public void setBrakeControl() {}
+    public void resetPivotPosition(double positionRad) {
+    }
 
-    /** No-op in simulation; kept for IO parity. */
+    /** Stops the simulated intake motors by commanding zero output. */
     @Override
-    public void setCoastControl() {}
+    public void setBrakeControl() {
+        setRollersOpenLoop(0.0);
+        setPivotOpenLoop(0.0);
+    }
+
+    /** Stops the simulated intake motors by commanding zero output. */
+    @Override
+    public void setCoastControl() {
+        setRollersOpenLoop(0.0);
+        setPivotOpenLoop(0.0);
+    }
 }

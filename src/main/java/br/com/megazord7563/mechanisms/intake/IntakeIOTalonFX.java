@@ -91,12 +91,12 @@ public class IntakeIOTalonFX implements IntakeIO {
         applyAndCheckConfiguration(rollersLeader, rollersConfig);
         applyAndCheckConfiguration(rollersFollower, rollersConfig);
         applyAndCheckConfiguration(pivotMotor, pivotConfig);
-        Phoenix6Util.checkError(
-                rollersFollower.setControl(
-                        new Follower(
-                                IntakeConstants.ROLLERS_LEADER_ID.getDeviceNumber(),
-                                MotorAlignmentValue.Opposed)),
-                "Failed to configure intake roller follower control");
+        Phoenix6Util.checkErrorAndRetry(
+                () ->
+                        rollersFollower.setControl(
+                                new Follower(
+                                        IntakeConstants.ROLLERS_LEADER_ID.getDeviceNumber(),
+                                        MotorAlignmentValue.Opposed)));
 
         leaderPos = rollersLeader.getPosition();
         leaderVel = rollersLeader.getVelocity();
@@ -113,14 +113,16 @@ public class IntakeIOTalonFX implements IntakeIO {
         pivotVolts = pivotMotor.getMotorVoltage();
         pivotCurrent = pivotMotor.getSupplyCurrent();
 
-        BaseStatusSignal.setUpdateFrequencyForAll(
-                50.0,
-                leaderPos, leaderVel, leaderVolts, leaderCurrent,
-                followerPos, followerVel, followerVolts, followerCurrent,
-                pivotPos, pivotVel, pivotVolts, pivotCurrent);
-        rollersLeader.optimizeBusUtilization();
-        rollersFollower.optimizeBusUtilization();
-        pivotMotor.optimizeBusUtilization();
+        Phoenix6Util.checkErrorAndRetry(
+                () ->
+                        BaseStatusSignal.setUpdateFrequencyForAll(
+                                50.0,
+                                leaderPos, leaderVel, leaderVolts, leaderCurrent,
+                                followerPos, followerVel, followerVolts, followerCurrent,
+                                pivotPos, pivotVel, pivotVolts, pivotCurrent));
+        Phoenix6Util.checkErrorAndRetry(() -> rollersLeader.optimizeBusUtilization());
+        Phoenix6Util.checkErrorAndRetry(() -> rollersFollower.optimizeBusUtilization());
+        Phoenix6Util.checkErrorAndRetry(() -> pivotMotor.optimizeBusUtilization());
     }
 
     /** Refreshes CAN signals and copies the latest telemetry into {@code inputs}. */
@@ -157,19 +159,21 @@ public class IntakeIOTalonFX implements IntakeIO {
     /** Commands open-loop voltage output on the roller leader. */
     @Override
     public void setRollersOpenLoop(double output) {
-        Phoenix6Util.checkError(
-                rollersLeader.setControl(
-                        rollersVoltageRequest.withOutput(Math.clamp(output, -1.0, 1.0) * 12.0)),
-                "Failed to set intake rollers open-loop output");
+        Phoenix6Util.checkErrorAndRetry(
+                () ->
+                        rollersLeader.setControl(
+                                rollersVoltageRequest.withOutput(
+                                        Math.clamp(output, -1.0, 1.0) * 12.0)));
     }
 
     /** Commands open-loop voltage output on the pivot motor. */
     @Override
     public void setPivotOpenLoop(double output) {
-        Phoenix6Util.checkError(
-                pivotMotor.setControl(
-                        pivotVoltageRequest.withOutput(Math.clamp(output, -1.0, 1.0) * 12.0)),
-                "Failed to set intake pivot open-loop output");
+        Phoenix6Util.checkErrorAndRetry(
+                () ->
+                        pivotMotor.setControl(
+                                pivotVoltageRequest.withOutput(
+                                        Math.clamp(output, -1.0, 1.0) * 12.0)));
     }
 
     /** Commands the roller leader toward the requested angular velocity using feedforward voltage. */
@@ -177,9 +181,8 @@ public class IntakeIOTalonFX implements IntakeIO {
     public void setRollersVelocity(double velocityRadPerSec) {
         double approxVolts =
                 Math.clamp(velocityRadPerSec * IntakeConstants.ROLLERS_KV, -12.0, 12.0);
-        Phoenix6Util.checkError(
-                rollersLeader.setControl(rollersVoltageRequest.withOutput(approxVolts)),
-                "Failed to set intake rollers velocity");
+        Phoenix6Util.checkErrorAndRetry(
+                () -> rollersLeader.setControl(rollersVoltageRequest.withOutput(approxVolts)));
     }
 
     /** Commands the pivot motor to a target mechanism angle in radians. */
@@ -189,25 +192,33 @@ public class IntakeIOTalonFX implements IntakeIO {
             setPivotOpenLoop(0.0);
             return;
         }
-        Phoenix6Util.checkError(
-                pivotMotor.setControl(
-                        pivotPositionRequest.withPosition(Units.radiansToRotations(positionRads))),
-                "Failed to set intake pivot position");
+        Phoenix6Util.checkErrorAndRetry(
+                () ->
+                        pivotMotor.setControl(
+                                pivotPositionRequest.withPosition(
+                                        Units.radiansToRotations(positionRads))));
+    }
+
+        /** Overwrites the pivot encoder so the current physical position reads {@code positionRad}. */
+    @Override
+    public void resetPivotPosition(double positionRad) {
+        Phoenix6Util.checkErrorAndRetry(
+                () -> pivotMotor.setPosition(Units.radiansToRotations(positionRad)));
     }
 
     /** Sets brake neutral mode on all intake motors. */
     @Override
     public void setBrakeControl() {
-        rollersLeader.setControl(breakOutRequest);
-        rollersFollower.setControl(breakOutRequest);
-        pivotMotor.setControl(breakOutRequest);
+        Phoenix6Util.checkErrorAndRetry(() -> rollersLeader.setControl(breakOutRequest));
+        Phoenix6Util.checkErrorAndRetry(() -> rollersFollower.setControl(breakOutRequest));
+        Phoenix6Util.checkErrorAndRetry(() -> pivotMotor.setControl(breakOutRequest));
     }
 
     /** Sets coast neutral mode on all intake motors. */
     @Override
     public void setCoastControl() {
-        rollersLeader.setControl(coastOutRequest);
-        rollersFollower.setControl(coastOutRequest);
-        pivotMotor.setControl(coastOutRequest);
+        Phoenix6Util.checkErrorAndRetry(() -> rollersLeader.setControl(coastOutRequest));
+        Phoenix6Util.checkErrorAndRetry(() -> rollersFollower.setControl(coastOutRequest));
+        Phoenix6Util.checkErrorAndRetry(() -> pivotMotor.setControl(coastOutRequest));
     }
 }

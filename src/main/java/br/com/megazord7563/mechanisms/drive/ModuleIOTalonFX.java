@@ -154,7 +154,7 @@ public class ModuleIOTalonFX implements ModuleIO {
         constants.EncoderInverted
             ? SensorDirectionValue.Clockwise_Positive
             : SensorDirectionValue.CounterClockwise_Positive;
-    cancoder.getConfigurator().apply(cancoderConfig);
+    checkErrorAndRetry(() -> cancoder.getConfigurator().apply(cancoderConfig));
 
     // Create timestamp queue
     timestampQueue = PhoenixOdometryThread.getInstance().makeTimestampQueue();
@@ -175,18 +175,22 @@ public class ModuleIOTalonFX implements ModuleIO {
     turnCurrent = turnTalon.getStatorCurrent();
 
     // Configure periodic frames
-    BaseStatusSignal.setUpdateFrequencyForAll(
-        Drive.ODOMETRY_FREQUENCY, drivePosition, turnPosition);
-    BaseStatusSignal.setUpdateFrequencyForAll(
-        50.0,
-        driveVelocity,
-        driveAppliedVolts,
-        driveCurrent,
-        turnAbsolutePosition,
-        turnVelocity,
-        turnAppliedVolts,
-        turnCurrent);
-    ParentDevice.optimizeBusUtilizationForAll(driveTalon, turnTalon);
+    checkErrorAndRetry(
+        () ->
+            BaseStatusSignal.setUpdateFrequencyForAll(
+                Drive.ODOMETRY_FREQUENCY, drivePosition, turnPosition));
+    checkErrorAndRetry(
+        () ->
+            BaseStatusSignal.setUpdateFrequencyForAll(
+                50.0,
+                driveVelocity,
+                driveAppliedVolts,
+                driveCurrent,
+                turnAbsolutePosition,
+                turnVelocity,
+                turnAppliedVolts,
+                turnCurrent));
+    checkErrorAndRetry(() -> ParentDevice.optimizeBusUtilizationForAll(driveTalon, turnTalon));
   }
 
   @Override
@@ -232,39 +236,48 @@ public class ModuleIOTalonFX implements ModuleIO {
 
   @Override
   public void setDriveOpenLoop(double output) {
-    driveTalon.setControl(
-        switch (constants.DriveMotorClosedLoopOutput) {
-          case Voltage -> voltageRequest.withOutput(output);
-          case TorqueCurrentFOC -> torqueCurrentRequest.withOutput(output);
-        });
+    checkErrorAndRetry(
+        () ->
+            driveTalon.setControl(
+                switch (constants.DriveMotorClosedLoopOutput) {
+                  case Voltage -> voltageRequest.withOutput(output);
+                  case TorqueCurrentFOC -> torqueCurrentRequest.withOutput(output);
+                }));
   }
 
   @Override
   public void setTurnOpenLoop(double output) {
-    turnTalon.setControl(
-        switch (constants.SteerMotorClosedLoopOutput) {
-          case Voltage -> voltageRequest.withOutput(output);
-          case TorqueCurrentFOC -> torqueCurrentRequest.withOutput(output);
-        });
+    checkErrorAndRetry(
+        () ->
+            turnTalon.setControl(
+                switch (constants.SteerMotorClosedLoopOutput) {
+                  case Voltage -> voltageRequest.withOutput(output);
+                  case TorqueCurrentFOC -> torqueCurrentRequest.withOutput(output);
+                }));
   }
 
   @Override
   public void setDriveVelocity(double velocityRadPerSec) {
     double velocityRotPerSec = Units.radiansToRotations(velocityRadPerSec);
-    driveTalon.setControl(
-        switch (constants.DriveMotorClosedLoopOutput) {
-          case Voltage -> velocityVoltageRequest.withVelocity(velocityRotPerSec);
-          case TorqueCurrentFOC -> velocityTorqueCurrentRequest.withVelocity(velocityRotPerSec);
-        });
+    checkErrorAndRetry(
+        () ->
+            driveTalon.setControl(
+                switch (constants.DriveMotorClosedLoopOutput) {
+                  case Voltage -> velocityVoltageRequest.withVelocity(velocityRotPerSec);
+                  case TorqueCurrentFOC -> velocityTorqueCurrentRequest.withVelocity(
+                      velocityRotPerSec);
+                }));
   }
 
   @Override
   public void setTurnPosition(Rotation2d rotation) {
-    turnTalon.setControl(
-        switch (constants.SteerMotorClosedLoopOutput) {
-          case Voltage -> positionVoltageRequest.withPosition(rotation.getRotations());
-          case TorqueCurrentFOC -> positionTorqueCurrentRequest.withPosition(
-              rotation.getRotations());
-        });
+    checkErrorAndRetry(
+        () ->
+            turnTalon.setControl(
+                switch (constants.SteerMotorClosedLoopOutput) {
+                  case Voltage -> positionVoltageRequest.withPosition(rotation.getRotations());
+                  case TorqueCurrentFOC -> positionTorqueCurrentRequest.withPosition(
+                      rotation.getRotations());
+                }));
   }
 }
