@@ -12,6 +12,7 @@ import static br.com.megazord7563.constants.DriveConstants.ANGLE_MAX_ACCELERATIO
 import static br.com.megazord7563.constants.DriveConstants.ANGLE_MAX_VELOCITY;
 import static br.com.megazord7563.constants.DriveConstants.FF_RAMP_RATE;
 import static br.com.megazord7563.constants.DriveConstants.WHEEL_RADIUS_RAMP_RATE;
+import static br.com.megazord7563.constants.RobotConstants.DEADBAND;
 import static org.wpilib.units.Units.*;
 import static br.com.megazord7563.constants.DriveConstants.*;
 
@@ -34,13 +35,13 @@ import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.trajectory.TrapezoidProfile;
+import org.wpilib.math.util.MathUtil;
 import org.wpilib.math.util.Units;
 import org.wpilib.system.Timer;
 
 import br.com.megazord7563.constants.RobotConstants;
 import br.com.megazord7563.mechanisms.drive.Drive;
 import br.com.megazord7563.util.JoystickUtil;
-
 /**
  * Provides command factories for controlling and characterizing the robot's drivetrain.
  *
@@ -63,8 +64,8 @@ public class DriveCommands {
      *
      * <p>
      * Converts joystick inputs into field-relative chassis velocities,
-     * applying input shaping, rotation sensitivity, and the current drive speed
-     * mode.
+     * applying deadband, input shaping, rotation sensitivity, and the current drive
+     * speed mode.
      * The driver perspective is automatically adjusted based on the robot's
      * alliance.
      *
@@ -75,7 +76,7 @@ public class DriveCommands {
      *                      adjusting the rotation sensitivity
      * @return a continuously running command that controls the drive
      */
-    public Command joystickDrive(
+    public static Command joystickDrive(
             Drive drive,
             DoubleSupplier xSupplier,
             DoubleSupplier ySupplier,
@@ -84,13 +85,15 @@ public class DriveCommands {
 
         return drive.runRepeatedly(
                 () -> {
-                    // Apply cubic input shaping to the translation axes.
+                    // Apply deadband and cubic input shaping to the translation axes.
                     Translation2d linearVelocity = JoystickUtil.getLinearVelocityFromJoysticks(
-                            Math.pow(xSupplier.getAsDouble(), 3),
-                            Math.pow(ySupplier.getAsDouble(), 3));
+                            Math.pow(MathUtil.applyDeadband(xSupplier.getAsDouble(), DEADBAND), 3),
+                            Math.pow(MathUtil.applyDeadband(ySupplier.getAsDouble(), DEADBAND), 3));
 
-                    // Apply cubic input shaping to the rotation axis.
-                    double omega = Math.pow(omegaSupplier.getAsDouble(), 3);
+                    // Apply deadband and cubic input shaping to the rotation axis.
+                    double omega = Math.pow(
+                            MathUtil.applyDeadband(omegaSupplier.getAsDouble(), DEADBAND),
+                            3);
 
                     // Adjust rotational sensitivity based on the left stick button.
                     double omegaMultiplier = leftStick.getAsBoolean() ? 0.6 : 0.8;
@@ -129,8 +132,9 @@ public class DriveCommands {
      * while maintaining a target heading through a profiled PID controller.
      *
      * <p>
-     * Translation is controlled directly by the joystick, while angular velocity
-     * is automatically calculated to reach and maintain the desired heading.
+     * Translation is controlled directly by the joystick (with deadband applied),
+     * while angular velocity is automatically calculated to reach and maintain the
+     * desired heading.
      * The heading controller uses continuous input to handle angular wraparound,
      * ensuring that the robot always takes the shortest rotational path.
      *
@@ -143,7 +147,7 @@ public class DriveCommands {
      * @param rotationSupplier supplies the desired robot heading
      * @return a continuously running command that controls the drive
      */
-    public Command joystickDriveAtAngle(
+    public static Command joystickDriveAtAngle(
             Drive drive,
             DoubleSupplier xSupplier,
             DoubleSupplier ySupplier,
@@ -180,10 +184,11 @@ public class DriveCommands {
                         initialized[0] = true;
                     }
 
-                    // Convert joystick inputs into a normalized translation vector.
+                    // Apply deadband to the translation axes, then convert the joystick
+                    // inputs into a normalized translation vector.
                     Translation2d linearVelocity = JoystickUtil.getLinearVelocityFromJoysticks(
-                            xSupplier.getAsDouble(),
-                            ySupplier.getAsDouble());
+                            MathUtil.applyDeadband(xSupplier.getAsDouble(), DEADBAND),
+                            MathUtil.applyDeadband(ySupplier.getAsDouble(), DEADBAND));
 
                     // Calculate the required angular velocity to reach the desired heading.
                     // The current robot heading is used as the measurement, while the
@@ -237,7 +242,7 @@ public class DriveCommands {
      *
      * @return a command that characterizes the drivetrain feedforward constants
      */
-    public Command feedforwardCharacterization(Drive drive) {
+    public static Command feedforwardCharacterization(Drive drive) {
         List<Double> velocitySamples = new LinkedList<>();
         List<Double> voltageSamples = new LinkedList<>();
         Timer timer = new Timer();
@@ -330,7 +335,7 @@ public class DriveCommands {
      *
      * @return a command that characterizes the effective wheel radius
      */
-    public Command wheelRadiusCharacterization(Drive drive) {
+    public static Command wheelRadiusCharacterization(Drive drive) {
         WheelRadiusCharacterizationState state = new WheelRadiusCharacterizationState();
 
         return drive.run(
@@ -445,7 +450,7 @@ public class DriveCommands {
      * @param pose the new robot pose
      * @return a command that resets the drivetrain odometry
      */
-    public Command resetOdometry(Drive drive, Pose2d pose) {
+    public static Command resetOdometry(Drive drive, Pose2d pose) {
         return drive.run(
                 coroutine -> {
                     drive.setPose(pose);
@@ -458,7 +463,7 @@ public class DriveCommands {
      *
      * @return a command that resets the drivetrain odometry to the origin
      */
-    public Command resetOdometry(Drive drive) {
+    public static Command resetOdometry(Drive drive) {
         return resetOdometry(drive, Pose2d.ZERO);
     }
 }

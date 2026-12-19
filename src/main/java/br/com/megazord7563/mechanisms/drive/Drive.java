@@ -15,7 +15,6 @@ import br.com.megazord7563.constants.RobotConstants;
 import br.com.megazord7563.constants.RobotConstants.Mode;
 import br.com.megazord7563.constants.TunerConstants;
 import br.com.megazord7563.lib.framework.MechanismModel;
-import br.com.megazord7563.util.LocalADStarAK;
 import choreo.Choreo;
 import choreo.trajectory.Trajectory;
 import choreo.trajectory.SwerveSample;
@@ -27,9 +26,9 @@ import com.pathplanner.lib.config.RobotConfig;
 import com.pathplanner.lib.controllers.PPHolonomicDriveController;
 import com.pathplanner.lib.path.PathConstraints;
 import com.pathplanner.lib.path.PathPlannerPath;
+import com.pathplanner.lib.pathfinding.LocalADStar;
 import com.pathplanner.lib.pathfinding.Pathfinding;
 import com.pathplanner.lib.util.PathPlannerLogging;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.locks.Lock;
@@ -248,7 +247,7 @@ public class Drive implements MechanismModel {
         this);
     // AdvantageKit-compatible pathfinder: logs its results so pathfinding can be
     // replayed
-    Pathfinding.setPathfinder(new LocalADStarAK());
+    Pathfinding.setPathfinder(new LocalADStar());
 
     // Log the active path and the target pose from PathPlanner
     PathPlannerLogging.setLogActivePathCallback(
@@ -411,7 +410,8 @@ public class Drive implements MechanismModel {
    * the middle of the
    * autonomous period. Call it outside the control loop (robot constructor or the
    * autonomous
-   * OpMode constructor), e.g. {@code drive.preloadChoreoTrajectories("Auto1_Part1",
+   * OpMode constructor), e.g.
+   * {@code drive.preloadChoreoTrajectories("Auto1_Part1",
    * "Auto1_Part2")}.
    *
    * @param names trajectory names, without extension
@@ -450,50 +450,18 @@ public class Drive implements MechanismModel {
   }
 
   /**
-   * Same as {@link #choreoTrajectoryCmd(String, Map)} but ignoring event markers.
+   * Returns a command that follows the named Choreo trajectory and stops the drive afterwards.
+   *
+   * <p>The trajectory is read from the cache (loaded from src/main/deploy/choreo on first use, or
+   * earlier with {@link #preloadChoreoTrajectories(String...)}). Blue-origin trajectories are
+   * mirrored on the red alliance. The command ends when the trajectory time has elapsed, after
+   * commanding the exact final sample. If the file cannot be loaded, it does nothing.
    *
    * @param trajectoryName trajectory name, without extension
+   * @return the trajectory-following command
    */
   public Command choreoTrajectoryCmd(String trajectoryName) {
-    return choreoTrajectoryCmd(trajectoryName, Map.of());
-  }
-
-  /**
-   * Returns a command that follows the named Choreo trajectory (loaded from
-   * src/main/deploy/choreo) and stops the drive afterwards. Blue-origin
-   * trajectories are mirrored
-   * automatically on the red alliance. The trajectory comes from the cache: it is
-   * loaded from disk
-   * on first use, or earlier with {@link #preloadChoreoTrajectories(String...)}.
-   * It ends when the
-   * trajectory time has elapsed (after commanding the exact final sample), and
-   * does nothing if
-   * the file cannot be loaded.
-   *
-   * <p>
-   * Event markers: each marker placed in the Choreo editor has a name and a
-   * timestamp. When the
-   * trajectory time reaches a marker, the action registered under the marker's
-   * name in
-   * {@code eventActions} runs once, in timestamp order. Markers without a
-   * registered action are
-   * only logged. Actions run inside the command's loop, so keep them short and
-   * non-blocking (set a
-   * target, start a mechanism); they are not separate commands and require
-   * nothing.
-   *
-   * <p>
-   * This uses ChoreoLib's low-level API: the published ChoreoLib 2027 alpha only
-   * ships the
-   * AutoFactory/AutoRoutine classes for Commands v2, so the markers are handled
-   * here by hand.
-   *
-   * @param trajectoryName trajectory name, without extension
-   * @param eventActions   marker name to action, e.g. {@code Map.of("intake", () ->
-   *                       intake.start())}
-   */
-  public Command choreoTrajectoryCmd(String trajectoryName, Map<String, Runnable> eventActions) {
-    return run(coroutine -> {
+    return run(coro -> {
       Optional<Trajectory<SwerveSample>> loaded = loadChoreo(trajectoryName);
       if (loaded.isEmpty()) {
         return; // Choreo already reported the missing/invalid file
@@ -502,55 +470,28 @@ public class Drive implements MechanismModel {
       boolean mirror = choreoMirrorForRed();
       double totalTime = trajectory.getTotalTime();
 
-      // Markers sorted by time, so they fire in order and only once
-      var events = trajectory.events().stream()
-          .sorted(Comparator.comparingDouble(e -> e.timestamp))
-          .toList();
-      int nextEvent = 0;
-
       // Don't let the PID state of a previous trajectory leak into this one
       resetChoreoControllers();
 
       double startTime = Timer.getTimestamp();
-      double elapsed = 0.0;
-      while (elapsed < totalTime) {
-        // Fire every marker whose time has already passed
-        while (nextEvent < events.size() && events.get(nextEvent).timestamp <= elapsed) {
-          fireChoreoEvent(events.get(nextEvent).event, eventActions);
-          nextEvent++;
-        }
 
-        Optional<SwerveSample> sample = trajectory.sampleAt(elapsed, mirror);
-        if (sample.isEmpty()) {
-          break;
+      // Runs every cycle: follows the current sample, finishes when time is up
+      coro.waitUntil(() -> {
+        double elapsed = Timer.getTimestamp() - startTime;
+        if (elapsed >= totalTime) {
+          return true;
         }
-        followTrajectoryChoreo(sample.get());
-        coroutine.yield();
-        elapsed = Timer.getTimestamp() - startTime;
-      }
+        Optional<SwerveSample> sample = trajectory.sampleAt(elapsed, mirror);
+        sample.ifPresent(this::followTrajectoryChoreo);
+        return sample.isEmpty(); // stop early if there is no sample
+      });
 
       // Last cycle: command the exact final pose before stop() runs
       trajectory.sampleAt(totalTime, mirror).ifPresent(this::followTrajectoryChoreo);
-
-      // Markers at the very end of the trajectory (not reached inside the loop)
-      for (; nextEvent < events.size(); nextEvent++) {
-        fireChoreoEvent(events.get(nextEvent).event, eventActions);
-      }
-      coroutine.yield();
+      coro.yield();
     })
         .whenExited(this::stop)
         .named("ChoreoTrajectory_" + trajectoryName);
-  }
-
-  /** Runs the action registered for a Choreo event marker, or logs it if none exists. */
-  private static void fireChoreoEvent(String eventName, Map<String, Runnable> eventActions) {
-    Runnable action = eventActions.get(eventName);
-    if (action == null) {
-      Logger.recordOutput("Choreo/UnhandledEvent", eventName);
-      return;
-    }
-    Logger.recordOutput("Choreo/LastEvent", eventName);
-    action.run();
   }
 
   /**
