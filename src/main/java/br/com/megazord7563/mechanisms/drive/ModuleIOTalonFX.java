@@ -145,7 +145,7 @@ public class ModuleIOTalonFX implements ModuleIO {
         constants.SteerMotorInverted
             ? InvertedValue.Clockwise_Positive
             : InvertedValue.CounterClockwise_Positive;
-    applyAndCheckConfiguration(driveTalon, driveConfig);
+    applyAndCheckConfiguration(turnTalon, turnConfig);
 
     // Configure CANCoder
     CANcoderConfiguration cancoderConfig = constants.EncoderInitialConfigs;

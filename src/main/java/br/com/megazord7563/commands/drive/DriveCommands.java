@@ -6,12 +6,6 @@
 
 package br.com.megazord7563.commands.drive;
 
-import static br.com.megazord7563.constants.DriveConstants.ANGLE_KD;
-import static br.com.megazord7563.constants.DriveConstants.ANGLE_KP;
-import static br.com.megazord7563.constants.DriveConstants.ANGLE_MAX_ACCELERATION;
-import static br.com.megazord7563.constants.DriveConstants.ANGLE_MAX_VELOCITY;
-import static br.com.megazord7563.constants.DriveConstants.FF_RAMP_RATE;
-import static br.com.megazord7563.constants.DriveConstants.WHEEL_RADIUS_RAMP_RATE;
 import static br.com.megazord7563.constants.RobotConstants.DEADBAND;
 import static org.wpilib.units.Units.*;
 import static br.com.megazord7563.constants.DriveConstants.*;
@@ -118,11 +112,11 @@ public class DriveCommands {
 
                     // Calculate the driver-relative orientation for field-relative driving.
                     Rotation2d driverRotation = isRedAlliance
-                            ? drive.getRotation().plus(Rotation2d.fromRadians(Math.PI))
-                            : drive.getRotation();
+                            ? drive.getRotation()
+                            : drive.getRotation().plus(Rotation2d.fromRadians(Math.PI));
 
                     // Convert the requested velocities to field-relative speeds and apply them.
-                    drive.runVelocity(speeds.toFieldRelative(driverRotation));
+                    drive.runVelocity(speeds.toRobotRelative(driverRotation));
                 })
                 .named("Joystick Drive");
     }
