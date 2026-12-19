@@ -103,6 +103,9 @@ public class Robot extends LoggedOpModeRobot {
     @Override
     public void robotPeriodic() {
 
+        // Run mechanism periodic/lifecycle callbacks (not tied to any scheduler scope).
+        systems.run();
+
         // Execute the command scheduler.
         Scheduler.getDefault().run();
 

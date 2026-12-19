@@ -9,6 +9,7 @@ package br.com.megazord7563.opmodes.teleops;
 import org.wpilib.command3.Command;
 import org.wpilib.command3.Trigger;
 import org.wpilib.command3.button.CommandGamepad;
+import org.wpilib.driverstation.RobotState;
 import org.wpilib.opmode.OpMode;
 import org.wpilib.opmode.Teleop;
 
@@ -65,16 +66,43 @@ public class DefaultTeleop implements OpMode {
     // These commands have no requirements, so they never interrupt the intake state
     // machine.
     Trigger intakeButton = driverController.leftTrigger(0.3);
+    Trigger IntakeHome = driverController.dpadUp();
+    Trigger IntakeDeploy = driverController.dpadDown();
+    Trigger outtakeButton = driverController.faceRight();
+    Trigger enable = new Trigger(()->RobotState.isEnabled());
 
     intakeButton.onTrue(
         Command.noRequirements(coro -> {
           intake.setWantedState(WantedState.INTAKE);
         }).named("Intake run"));
 
+    outtakeButton.onTrue(
+        Command.noRequirements(coro -> {
+          intake.setWantedState(WantedState.OUTTAKE);
+        }).named("Intake outtake"));
+
+    outtakeButton.onFalse(
+        Command.noRequirements(coro -> {
+          intake.setWantedState(WantedState.IDLE);
+        }).named("Intake IDLE"));
+
     intakeButton.onFalse(
         Command.noRequirements(coro -> {
+          intake.setWantedState(WantedState.IDLE);
+        }).named("Intake IDLE"));
+
+    IntakeHome.onTrue(Command.noRequirements(coro -> {
+          intake.setWantedState(WantedState.STOW);
+        }).named("Intake STOW"));
+    
+    IntakeDeploy.onTrue(Command.noRequirements(coro -> {
           intake.setWantedState(WantedState.DEPLOY);
-        }).named("Intake deploy"));
+        }).named("Intake DEPLOY"));
+
+
+    enable.onTrue(Command.noRequirements(coro -> {
+          intake.setWantedState(WantedState.DEPLOY);
+        }).named("Intake DEPLOY"));
   }
 
   // Stop the drive when the robot is disabled

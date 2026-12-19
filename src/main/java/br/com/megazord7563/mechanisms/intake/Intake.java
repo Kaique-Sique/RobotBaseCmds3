@@ -9,10 +9,10 @@ package br.com.megazord7563.mechanisms.intake;
 import br.com.megazord7563.ReblitzMechanism3d;
 import br.com.megazord7563.constants.IntakeConstants;
 import br.com.megazord7563.lib.framework.MechanismModel;
-import java.util.Arrays;
-
 import org.littletonrobotics.junction.Logger;
 import org.wpilib.command3.Command;
+import org.wpilib.command3.Scheduler;
+import org.wpilib.driverstation.RobotState;
 import org.wpilib.command3.StateMachine;
 import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.geometry.Rotation3d;
@@ -72,7 +72,13 @@ public class Intake implements MechanismModel {
      */
     private double hooperDisplacementMeters = 0.0;
 
+    /**
+     * Whether the pivot encoder has been zeroed. Survives disable/enable cycles.
+     */
+    private boolean homed = false;
+
     private WantedState wantedState = WantedState.STOW;
+    private int transitionCount = 0;
     private SystemState systemState = SystemState.HOMING;
 
     /**
@@ -91,8 +97,6 @@ public class Intake implements MechanismModel {
         var outtaking = addState(SystemState.OUTTAKING, loopCommand("Intake Outtaking", this::applyOuttake));
         var idle = addState(SystemState.IDLE, loopCommand("Intake Idle", this::applyIdle));
 
-        var operating = new StateMachine.State[] { stowing, deploying, intaking, outtaking, idle };
-
         // 2. Homing finishes on its own, then hands off to whichever state is wanted.
         homing.switchTo(stowing).whenCompleteAnd(() -> wantedState == WantedState.STOW);
         homing.switchTo(deploying).whenCompleteAnd(() -> wantedState == WantedState.DEPLOY);
@@ -100,47 +104,51 @@ public class Intake implements MechanismModel {
         homing.switchTo(outtaking).whenCompleteAnd(() -> wantedState == WantedState.OUTTAKE);
         homing.switchTo(idle).whenCompleteAnd(() -> wantedState == WantedState.IDLE);
 
-        // 3. Once homed, any operating state can go to any other (or re-home).
-        bind(homing, WantedState.HOME, operating);
-        bind(stowing, WantedState.STOW, operating);
-        bind(deploying, WantedState.DEPLOY, operating);
-        bind(intaking, WantedState.INTAKE, operating);
-        bind(outtaking, WantedState.OUTTAKE, operating);
-        bind(idle, WantedState.IDLE, operating);
+        bind(homing, WantedState.HOME, stowing, deploying, intaking, outtaking, idle);
+        bind(stowing, WantedState.STOW, deploying, intaking, outtaking, idle, homing);
+        bind(idle, WantedState.IDLE, stowing, deploying, intaking, outtaking, homing);
+        bind(deploying, WantedState.DEPLOY, stowing, intaking, idle, outtaking, homing);
+        bind(intaking, WantedState.INTAKE, stowing, deploying, idle, outtaking, homing);
+        bind(outtaking, WantedState.OUTTAKE, stowing, deploying, idle, intaking, homing);
 
         stateMachine.setInitialState(homing);
     }
 
     /**
-     * Adds a transition to {@code target} from every operating state except itself,
-     * taken when
-     * {@code wanted} is requested. The homing state is never a source, so a request
-     * made while
-     * homing waits for it to finish.
+     * Permite a transição para {@code target} (quando {@code wanted} for pedido)
+     * somente a partir dos estados em {@code sources}.
      */
-    private void bind(StateMachine.State target, WantedState wanted, StateMachine.State[] operating) {
-        var sources = Arrays.stream(operating)
-                .filter(state -> state != target)
-                .toArray(StateMachine.State[]::new);
+    private void bind(StateMachine.State target, WantedState wanted, StateMachine.State... sources) {
         stateMachine.switchFromAny(sources).to(target).when(() -> wantedState == wanted);
     }
 
     /** Updates IO inputs and logs telemetry. */
     @Override
     public void periodic() {
+        // The state commands require this mechanism, and mechanisms are not
+        // controllable while
+        // disabled, so the Scheduler cancels the whole state machine on every disable.
+        // Schedule it
+        // again whenever the robot is enabled (a no-op if it is already running).
+        if (RobotState.isEnabled()) {
+            Scheduler.getDefault().schedule(stateMachine);
+        }
+
         io.updateInputs(inputs);
         Logger.processInputs("Intake", inputs);
         Logger.recordOutput("Intake/WantedState", wantedState);
         Logger.recordOutput("Intake/SystemState", systemState);
+        Logger.recordOutput("Intake/Enabled", RobotState.isEnabled());
+        Logger.recordOutput("Intake/Homed", homed);
+        Logger.recordOutput("Intake/StateMachineRunning", Scheduler.getDefault().isRunning(stateMachine));
+        Logger.recordOutput("Intake/PivotAtStowed", isStowed());
+        Logger.recordOutput("Intake/PivotAtDeployed", isPivotAtGoal(IntakeConstants.PIVOT_DEPLOYED_RAD));
+        Logger.recordOutput("Intake/PivotStowedErrorRad", inputs.pivotPositionRad - IntakeConstants.PIVOT_STOWED_RAD);
+        Logger.recordOutput("Intake/PivotDeployedErrorRad",
+                inputs.pivotPositionRad - IntakeConstants.PIVOT_DEPLOYED_RAD);
 
         ReblitzMechanism3d.getInstance().setIntakePose3d(calculateIntakePose(getPivotPositionRad()));
         ReblitzMechanism3d.getInstance().setHooperPose3d(calculateHooperPose(getPivotPositionRad()));
-    }
-
-    /** Extends the intake as soon as the robot is enabled for the match. */
-    @Override
-    public void onEnable() {
-        setWantedState(WantedState.DEPLOY);
     }
 
     /** Solves {@code offset = P - R(angle) * P} for the pivot point {@code P}. */
@@ -227,7 +235,12 @@ public class Intake implements MechanismModel {
      */
     private StateMachine.State addState(SystemState state, Command command) {
         var s = stateMachine.addState(command);
-        s.onEnter(() -> systemState = state);
+        s.onEnter(() -> {
+            Logger.recordOutput("Intake/Transition", systemState + " -> " + state + " (wanted=" + wantedState + ")");
+            Logger.recordOutput("Intake/TransitionCount", ++transitionCount);
+            System.out.println("[Intake] " + systemState + " -> " + state + " (wanted=" + wantedState + ")");
+            systemState = state;
+        });
         return s;
     }
 
@@ -238,6 +251,7 @@ public class Intake implements MechanismModel {
     private Command loopCommand(String name, Runnable action) {
         return run(coroutine -> {
             while (true) {
+                Logger.recordOutput("Intake/ActiveCommand", name);
                 action.run();
                 coroutine.yield();
             }
@@ -256,15 +270,23 @@ public class Intake implements MechanismModel {
      */
     private Command homingCommand() {
         return run(coroutine -> {
+            // Already homed (e.g. the machine restarted after a disable): finish right
+            // away.
+            if (homed) {
+                return;
+            }
+
             long start = Logger.getTimestamp();
             long last = start;
             long stalledSince = start;
             double setpointRad = inputs.pivotPositionRad;
 
             io.setCoastControl();
+            Logger.recordOutput("Intake/Event", "homingStart");
+            Logger.recordOutput("Intake/Homing/Active", true);
 
             while (true) {
-                io.setPivotPosition(setpointRad);
+                commandPivotPosition(setpointRad);
                 coroutine.yield();
 
                 long now = Logger.getTimestamp();
@@ -274,6 +296,11 @@ public class Intake implements MechanismModel {
                 boolean spinningUp = now - start < IntakeConstants.PIVOT_HOMING_SPINUP_TIME_SEC * 1e6;
                 boolean moving = Math.abs(
                         inputs.pivotVelocityRadPerSec) >= IntakeConstants.PIVOT_HOMING_VELOCITY_THRESHOLD_RAD_PER_SEC;
+                Logger.recordOutput("Intake/ActiveCommand", "Intake Homing");
+                Logger.recordOutput("Intake/Homing/SetpointRad", setpointRad);
+                Logger.recordOutput("Intake/Homing/SpinningUp", spinningUp);
+                Logger.recordOutput("Intake/Homing/Moving", moving);
+                Logger.recordOutput("Intake/Homing/StalledSec", (now - stalledSince) * 1e-6);
                 if (spinningUp || moving) {
                     stalledSince = now;
                 } else if (now - stalledSince >= IntakeConstants.PIVOT_HOMING_SETTLE_TIME_SEC * 1e6) {
@@ -283,7 +310,10 @@ public class Intake implements MechanismModel {
 
             io.setBrakeControl();
             io.resetPivotPosition(IntakeConstants.PIVOT_HOMED_RAD);
-            io.setPivotPosition(IntakeConstants.PIVOT_HOMED_RAD);
+            commandPivotPosition(IntakeConstants.PIVOT_HOMED_RAD);
+            homed = true;
+            Logger.recordOutput("Intake/Homing/Active", false);
+            Logger.recordOutput("Intake/Event", "homingDone");
             if (wantedState == WantedState.HOME) {
                 wantedState = WantedState.STOW;
             }
@@ -297,32 +327,60 @@ public class Intake implements MechanismModel {
 
     /** Retracts the pivot and holds the rollers. */
     private void applyStow() {
-        io.setPivotPosition(IntakeConstants.PIVOT_STOWED_RAD);
-        io.setRollersVelocity(IntakeConstants.ROLLERS_HOLD_RAD_PER_SEC);
+        commandPivotPosition(IntakeConstants.PIVOT_STOWED_RAD);
+        commandRollersVelocity(IntakeConstants.ROLLERS_HOLD_RAD_PER_SEC);
     }
 
     /** Extends the pivot and keeps the rollers stopped. */
     private void applyDeploy() {
-        io.setPivotPosition(IntakeConstants.PIVOT_DEPLOYED_RAD);
-        io.setRollersOpenLoop(0.0);
+        commandPivotPosition(IntakeConstants.PIVOT_DEPLOYED_RAD);
+        commandRollersOpenLoop(0.0);
     }
 
     /** Deploys the pivot and pulls game pieces in. */
     private void applyIntake() {
-        io.setPivotPosition(IntakeConstants.PIVOT_DEPLOYED_RAD);
-        io.setRollersVelocity(IntakeConstants.ROLLERS_INTAKE_RAD_PER_SEC);
+        commandPivotPosition(IntakeConstants.PIVOT_DEPLOYED_RAD);
+        commandRollersVelocity(IntakeConstants.ROLLERS_INTAKE_RAD_PER_SEC);
     }
 
     /** Deploys the pivot and pushes game pieces out. */
     private void applyOuttake() {
-        io.setPivotPosition(IntakeConstants.PIVOT_DEPLOYED_RAD);
-        io.setRollersVelocity(IntakeConstants.ROLLERS_OUTTAKE_RAD_PER_SEC);
+        commandPivotPosition(IntakeConstants.PIVOT_DEPLOYED_RAD);
+        commandRollersVelocity(IntakeConstants.ROLLERS_OUTTAKE_RAD_PER_SEC);
     }
 
     /** Stops the pivot and rollers. */
     private void applyIdle() {
-        io.setPivotOpenLoop(0.0);
-        io.setRollersOpenLoop(0.0);
+        commandPivotOpenLoop(0.0);
+        commandRollersOpenLoop(0.0);
+    }
+
+    // ------------------------------------------------------------------
+    // Logged IO commands
+    // ------------------------------------------------------------------
+
+    private void commandPivotPosition(double positionRad) {
+        Logger.recordOutput("Intake/Setpoints/PivotMode", "POSITION");
+        Logger.recordOutput("Intake/Setpoints/PivotPositionRad", positionRad);
+        io.setPivotPosition(positionRad);
+    }
+
+    private void commandPivotOpenLoop(double output) {
+        Logger.recordOutput("Intake/Setpoints/PivotMode", "OPEN_LOOP");
+        Logger.recordOutput("Intake/Setpoints/PivotOpenLoop", output);
+        io.setPivotOpenLoop(output);
+    }
+
+    private void commandRollersVelocity(double velocityRadPerSec) {
+        Logger.recordOutput("Intake/Setpoints/RollersMode", "VELOCITY");
+        Logger.recordOutput("Intake/Setpoints/RollersVelocityRadPerSec", velocityRadPerSec);
+        io.setRollersVelocity(velocityRadPerSec);
+    }
+
+    private void commandRollersOpenLoop(double output) {
+        Logger.recordOutput("Intake/Setpoints/RollersMode", "OPEN_LOOP");
+        Logger.recordOutput("Intake/Setpoints/RollersOpenLoop", output);
+        io.setRollersOpenLoop(output);
     }
 
     // ------------------------------------------------------------------
@@ -342,6 +400,13 @@ public class Intake implements MechanismModel {
      * Requests a new {@link WantedState}. Takes effect on the next scheduler loop.
      */
     public void setWantedState(WantedState wantedState) {
+        if (wantedState == WantedState.HOME) {
+            homed = false;
+        }
+        if (wantedState != this.wantedState) {
+            Logger.recordOutput("Intake/WantedStateRequest", this.wantedState + " -> " + wantedState);
+            System.out.println("[Intake] wanted " + this.wantedState + " -> " + wantedState);
+        }
         this.wantedState = wantedState;
     }
 
@@ -360,7 +425,7 @@ public class Intake implements MechanismModel {
      * homing).
      */
     public boolean isHomed() {
-        return systemState != SystemState.HOMING;
+        return homed;
     }
 
     /** Returns the latest measured pivot angle in radians. */

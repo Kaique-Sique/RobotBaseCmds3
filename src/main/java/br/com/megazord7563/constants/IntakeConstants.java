@@ -71,7 +71,7 @@ public final class IntakeConstants {
     public static final double PIVOT_MAX_ANGLE_RAD = Units.degreesToRadians(120.0);
 
     /** Stowed pivot target angle in radians. */
-    public static final double PIVOT_STOWED_RAD = Units.degreesToRadians(30.0);
+    public static final double PIVOT_STOWED_RAD = Units.degreesToRadians(0.0);
 
     /** Deployed pivot target angle in radians for intaking and outtaking. */
     public static final double PIVOT_DEPLOYED_RAD = Units.degreesToRadians(120.0);

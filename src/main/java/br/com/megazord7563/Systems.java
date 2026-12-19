@@ -9,7 +9,6 @@ package br.com.megazord7563;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.wpilib.command3.Scheduler;
 
 import br.com.megazord7563.constants.RobotConstants;
 import br.com.megazord7563.constants.RobotConstants.Mode;
@@ -85,11 +84,10 @@ public final class Systems {
         drive = register(createDrive(currentMode));
         intake = register(createIntake(currentMode));
 
-        // The intake state machine has no requirements of its own, so it is scheduled once here.
-        Scheduler.getDefault().schedule(intake.getStateMachine());
-
-        // Register the system periodic callback.
-        Scheduler.getDefault().addPeriodic(this::run);
+        // run() is NOT registered with the Scheduler here: a periodic callback is bound to the
+        // robot mode/opmode scope active at construction and is silently removed when that scope
+        // ends. Robot.robotPeriodic() calls run() directly instead. The intake state machine is
+        // scheduled by Intake.periodic() while the robot is enabled.
     }
 
     /**
