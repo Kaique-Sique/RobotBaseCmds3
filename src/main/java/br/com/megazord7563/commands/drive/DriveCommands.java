@@ -6,10 +6,9 @@
 
 package br.com.megazord7563.commands.drive;
 
+import static br.com.megazord7563.constants.DriveConstants.*;
 import static br.com.megazord7563.constants.RobotConstants.DEADBAND;
 import static org.wpilib.units.Units.*;
-import static br.com.megazord7563.constants.DriveConstants.*;
-
 
 import java.text.DecimalFormat;
 import java.text.NumberFormat;
@@ -36,6 +35,7 @@ import org.wpilib.system.Timer;
 import br.com.megazord7563.constants.RobotConstants;
 import br.com.megazord7563.mechanisms.drive.Drive;
 import br.com.megazord7563.util.JoystickUtil;
+
 /**
  * Provides command factories for controlling and characterizing the robot's drivetrain.
  *
@@ -49,20 +49,117 @@ import br.com.megazord7563.util.JoystickUtil;
  * <p>This is a utility class and cannot be instantiated.
  */
 public class DriveCommands {
-    // prevent intance this class
+
+    /**
+     * Slew rate limiter for the shaped forward/backward joystick input. Shared by the joystick
+     * commands, which is safe because both require the drivetrain and never run at the same time.
+     */
+    private static final SlewRateLimiter xLimiter =
+            new SlewRateLimiter(JOYSTICK_LINEAR_SLEW_RATE);
+
+    /** Slew rate limiter for the shaped left/right joystick input. */
+    private static final SlewRateLimiter yLimiter =
+            new SlewRateLimiter(JOYSTICK_LINEAR_SLEW_RATE);
+
+    /** Slew rate limiter for the shaped rotation joystick input. */
+    private static final SlewRateLimiter omegaLimiter =
+            new SlewRateLimiter(JOYSTICK_OMEGA_SLEW_RATE);
+
+    // Prevent instantiation of this utility class.
     private DriveCommands() {
+    }
+
+    /**
+     * Clears the joystick slew rate limiters.
+     *
+     * <p>The limiters are static, so they keep their state between command runs. Every joystick
+     * command calls this when it starts to make sure it never inherits a stale value from a
+     * previous run.
+     */
+    private static void resetLimiters() {
+        xLimiter.reset(0.0);
+        yLimiter.reset(0.0);
+        omegaLimiter.reset(0.0);
+    }
+
+    /**
+     * Shapes the raw rotation joystick input.
+     *
+     * <p>Applies the deadband, a cubic response curve, the slew rate limiter and the rotation
+     * sensitivity multiplier, in that order.
+     *
+     * @param omegaRaw the raw rotation joystick input, from -1.0 to 1.0
+     * @param slowRotation true to use the reduced rotation sensitivity (0.6), false to use the
+     *     normal one (0.8)
+     * @return the shaped rotation input, from -1.0 to 1.0
+     */
+    private static double shapeOmega(double omegaRaw, boolean slowRotation) {
+        double omega = omegaLimiter.calculate(
+                Math.pow(MathUtil.applyDeadband(omegaRaw, DEADBAND), 3));
+        return omega * (slowRotation ? 0.6 : 0.8);
+    }
+
+    /**
+     * Converts raw joystick translation inputs into a drivetrain request and applies it.
+     *
+     * <p>The translation inputs go through the deadband, a cubic response curve and the slew rate
+     * limiters, and are then scaled by the maximum linear speed and the current drive speed mode.
+     * The driver perspective is flipped depending on the alliance, and the result is sent to the
+     * drivetrain. The angular velocity is supplied by the caller, so this method can be shared
+     * between manual rotation and heading-controlled driving.
+     *
+     * @param drive the drivetrain
+     * @param xRaw the raw forward/backward joystick input, from -1.0 to 1.0
+     * @param yRaw the raw left/right joystick input, from -1.0 to 1.0
+     * @param omegaRadPerSec the requested angular velocity, in radians per second
+     */
+    private static void driveFromJoysticks(
+            Drive drive, double xRaw, double yRaw, double omegaRadPerSec) {
+
+        // Apply deadband and cubic shaping, then limit how fast each axis can change.
+        double x = xLimiter.calculate(Math.pow(MathUtil.applyDeadband(xRaw, DEADBAND), 3));
+        double y = yLimiter.calculate(Math.pow(MathUtil.applyDeadband(yRaw, DEADBAND), 3));
+
+        // Convert the shaped inputs into a translation vector.
+        Translation2d linearVelocity = JoystickUtil.getLinearVelocityFromJoysticks(x, y);
+
+        // Scale by the maximum speed and the currently selected drive speed mode.
+        double linearScale = drive.getMaxLinearSpeedMetersPerSec()
+                * drive.getCurrentDriveSpeedMode().getSpeedMultiplier();
+
+        ChassisVelocities speeds = new ChassisVelocities(
+                linearVelocity.getX() * linearScale,
+                linearVelocity.getY() * linearScale,
+                omegaRadPerSec);
+
+        // Reverse the driver perspective when the robot is on the red alliance.
+        boolean isRedAlliance = MatchState.getAlliance()
+                .filter(alliance -> alliance == Alliance.RED)
+                .isPresent();
+
+        // Driver-relative orientation used to convert the request to robot-relative speeds.
+        Rotation2d driverRotation = isRedAlliance
+                ? drive.getRotation()
+                : drive.getRotation().plus(Rotation2d.fromRadians(Math.PI));
+
+        drive.runVelocity(speeds.toRobotRelative(driverRotation));
     }
 
     /**
      * Creates a command that drives the robot using joystick inputs.
      *
      * <p>
-     * Converts joystick inputs into field-relative chassis velocities,
-     * applying deadband, input shaping, rotation sensitivity, and the current drive
-     * speed mode.
-     * The driver perspective is automatically adjusted based on the robot's
-     * alliance.
+     * Converts joystick inputs into driver-relative chassis velocities, applying
+     * deadband, cubic input shaping, slew rate limiting, rotation sensitivity, and
+     * the current drive speed mode. The driver perspective is automatically adjusted
+     * based on the robot's alliance.
      *
+     * <p>
+     * The command runs with the lowest priority, so it is intended to be used as the
+     * drivetrain's default command: any other command that requires the drivetrain
+     * interrupts it. The slew rate limiters are reset every time the command starts.
+     *
+     * @param drive         the drivetrain
      * @param xSupplier     supplies the forward/backward joystick input
      * @param ySupplier     supplies the left/right joystick input
      * @param omegaSupplier supplies the rotational joystick input
@@ -77,47 +174,27 @@ public class DriveCommands {
             DoubleSupplier omegaSupplier,
             BooleanSupplier leftStick) {
 
-        return drive.runRepeatedly(
-                () -> {
-                    // Apply deadband and cubic input shaping to the translation axes.
-                    Translation2d linearVelocity = JoystickUtil.getLinearVelocityFromJoysticks(
-                            Math.pow(MathUtil.applyDeadband(xSupplier.getAsDouble(), DEADBAND), 3),
-                            Math.pow(MathUtil.applyDeadband(ySupplier.getAsDouble(), DEADBAND), 3));
+        return drive.run(
+                coro -> {
+                    // Start every run with clean limiters.
+                    resetLimiters();
 
-                    // Apply deadband and cubic input shaping to the rotation axis.
-                    double omega = Math.pow(
-                            MathUtil.applyDeadband(omegaSupplier.getAsDouble(), DEADBAND),
-                            3);
+                    while (true) {
+                        double omega = shapeOmega(
+                                omegaSupplier.getAsDouble(),
+                                leftStick.getAsBoolean());
 
-                    // Adjust rotational sensitivity based on the left stick button.
-                    double omegaMultiplier = leftStick.getAsBoolean() ? 0.6 : 0.8;
-                    omega *= omegaMultiplier;
+                        driveFromJoysticks(
+                                drive,
+                                xSupplier.getAsDouble(),
+                                ySupplier.getAsDouble(),
+                                -omega * drive.getMaxAngularSpeedRadPerSec());
 
-                    // Scale the requested velocities according to the current drive speed mode.
-                    double speedMultiplier = drive.getCurrentDriveSpeedMode().getSpeedMultiplier();
-
-                    ChassisVelocities speeds = new ChassisVelocities(
-                            linearVelocity.getX()
-                                    * drive.getMaxLinearSpeedMetersPerSec()
-                                    * speedMultiplier,
-                            linearVelocity.getY()
-                                    * drive.getMaxLinearSpeedMetersPerSec()
-                                    * speedMultiplier,
-                            omega * drive.getMaxAngularSpeedRadPerSec());
-
-                    // Reverse the driver perspective when the robot is on the red alliance.
-                    boolean isRedAlliance = MatchState.getAlliance()
-                            .filter(alliance -> alliance == Alliance.RED)
-                            .isPresent();
-
-                    // Calculate the driver-relative orientation for field-relative driving.
-                    Rotation2d driverRotation = isRedAlliance
-                            ? drive.getRotation()
-                            : drive.getRotation().plus(Rotation2d.fromRadians(Math.PI));
-
-                    // Convert the requested velocities to field-relative speeds and apply them.
-                    drive.runVelocity(speeds.toRobotRelative(driverRotation));
+                        // Required: hands control back to the scheduler until the next cycle.
+                        coro.yield();
+                    }
                 })
+                .withPriority(Command.LOWEST_PRIORITY)
                 .named("Joystick Drive");
     }
 
@@ -126,16 +203,18 @@ public class DriveCommands {
      * while maintaining a target heading through a profiled PID controller.
      *
      * <p>
-     * Translation is controlled directly by the joystick (with deadband applied),
-     * while angular velocity is automatically calculated to reach and maintain the
-     * desired heading.
+     * Translation is shaped exactly like in {@link #joystickDrive}, while angular
+     * velocity is automatically calculated to reach and maintain the desired heading.
      * The heading controller uses continuous input to handle angular wraparound,
      * ensuring that the robot always takes the shortest rotational path.
      *
      * <p>
+     * The heading controller and the slew rate limiters are created or reset every
+     * time the command starts, so no state is carried over from a previous run.
      * The driver perspective is automatically adjusted according to the current
-     * alliance, allowing consistent field-relative controls regardless of alliance.
+     * alliance.
      *
+     * @param drive            the drivetrain
      * @param xSupplier        supplies the forward/backward joystick input
      * @param ySupplier        supplies the left/right joystick input
      * @param rotationSupplier supplies the desired robot heading
@@ -147,77 +226,45 @@ public class DriveCommands {
             DoubleSupplier ySupplier,
             Supplier<Rotation2d> rotationSupplier) {
 
-        // Create a profiled PID controller to regulate the robot's heading.
-        // Motion constraints limit the maximum angular velocity and acceleration,
-        // producing smoother rotational movements.
-        ProfiledPIDController angleController = new ProfiledPIDController(
-                ANGLE_KP,
-                0.0,
-                ANGLE_KD,
-                new TrapezoidProfile.Constraints(
-                        ANGLE_MAX_VELOCITY,
-                        ANGLE_MAX_ACCELERATION),
-                RobotConstants.LOOP_PERIOD_SECS);
+        return drive.run(
+                coro -> {
+                    // Start every run with clean limiters.
+                    resetLimiters();
 
-        // Enable continuous input to handle the angular boundary at +/- PI radians.
-        // This ensures that the controller always chooses the shortest rotational path.
-        angleController.enableContinuousInput(-Math.PI, Math.PI);
+                    // Profiled PID controller that regulates the robot's heading.
+                    // Motion constraints limit the angular velocity and acceleration,
+                    // producing smoother rotational movements.
+                    ProfiledPIDController angleController = new ProfiledPIDController(
+                            ANGLE_KP,
+                            0.0,
+                            ANGLE_KD,
+                            new TrapezoidProfile.Constraints(
+                                    ANGLE_MAX_VELOCITY,
+                                    ANGLE_MAX_ACCELERATION),
+                            RobotConstants.LOOP_PERIOD_SECS);
 
-        // Track whether the controller has been initialized for the current execution.
-        // The array allows its value to be modified inside the lambda expression.
-        boolean[] initialized = { false };
+                    // Handle the angular boundary at +/- PI so the shortest path is always taken.
+                    angleController.enableContinuousInput(-Math.PI, Math.PI);
 
-        return drive.runRepeatedly(
-                () -> {
+                    // Start from the current heading to avoid an initial rotational jump.
+                    angleController.reset(drive.getRotation().getRadians());
 
-                    // Reset the controller using the current robot heading when the
-                    // command starts, preventing previous controller state from affecting
-                    // the initial rotational response.
-                    if (!initialized[0]) {
-                        angleController.reset(drive.getRotation().getRadians());
-                        initialized[0] = true;
+                    while (true) {
+                        // The current heading is the measurement, the supplied
+                        // rotation is the target heading.
+                        double omega = angleController.calculate(
+                                drive.getRotation().getRadians(),
+                                rotationSupplier.get().getRadians());
+
+                        driveFromJoysticks(
+                                drive,
+                                xSupplier.getAsDouble(),
+                                ySupplier.getAsDouble(),
+                                omega);
+
+                        // Required: hands control back to the scheduler until the next cycle.
+                        coro.yield();
                     }
-
-                    // Apply deadband to the translation axes, then convert the joystick
-                    // inputs into a normalized translation vector.
-                    Translation2d linearVelocity = JoystickUtil.getLinearVelocityFromJoysticks(
-                            MathUtil.applyDeadband(xSupplier.getAsDouble(), DEADBAND),
-                            MathUtil.applyDeadband(ySupplier.getAsDouble(), DEADBAND));
-
-                    // Calculate the required angular velocity to reach the desired heading.
-                    // The current robot heading is used as the measurement, while the
-                    // supplied rotation represents the target heading.
-                    double omega = angleController.calculate(
-                            drive.getRotation().getRadians(),
-                            rotationSupplier.get().getRadians());
-
-                    // Scale translation according to the maximum linear speed and
-                    // the currently selected drive speed mode.
-                    double speedMultiplier = drive.getMaxLinearSpeedMetersPerSec()
-                            * drive.getCurrentDriveSpeedMode().getSpeedMultiplier();
-
-                    // Combine the scaled translation velocities with the PID-generated
-                    // angular velocity into a chassis velocity request.
-                    ChassisVelocities speeds = new ChassisVelocities(
-                            linearVelocity.getX() * speedMultiplier,
-                            linearVelocity.getY() * speedMultiplier,
-                            omega);
-
-                    // Reverse the driver perspective when the robot is on the red alliance.
-                    // This keeps joystick directions consistent from the driver's perspective.
-                    boolean isRedAlliance = MatchState.getAlliance()
-                            .filter(alliance -> alliance == Alliance.RED)
-                            .isPresent();
-
-                    // Calculate the driver-relative orientation used for field-relative driving.
-                    // A 180-degree rotation is applied for the red alliance.
-                    Rotation2d driverRotation = isRedAlliance
-                            ? drive.getRotation().plus(Rotation2d.fromRadians(Math.PI))
-                            : drive.getRotation();
-
-                    // Convert the requested chassis velocities into field-relative
-                    // velocities and send them to the drivetrain.
-                    drive.runVelocity(speeds.toFieldRelative(driverRotation));
                 })
                 .named("Joystick Drive At Angle");
     }
@@ -234,6 +281,7 @@ public class DriveCommands {
      * This command should only be used when the drivetrain is configured
      * for voltage control.
      *
+     * @param drive the drivetrain
      * @return a command that characterizes the drivetrain feedforward constants
      */
     public static Command feedforwardCharacterization(Drive drive) {
@@ -327,6 +375,7 @@ public class DriveCommands {
      * radius is calculated using the accumulated angular displacement and
      * average wheel displacement.
      *
+     * @param drive the drivetrain
      * @return a command that characterizes the effective wheel radius
      */
     public static Command wheelRadiusCharacterization(Drive drive) {
@@ -441,6 +490,7 @@ public class DriveCommands {
     /**
      * Creates a command that resets the drivetrain odometry to the specified pose.
      *
+     * @param drive the drivetrain
      * @param pose the new robot pose
      * @return a command that resets the drivetrain odometry
      */
@@ -455,6 +505,7 @@ public class DriveCommands {
     /**
      * Creates a command that resets the drivetrain odometry to the origin.
      *
+     * @param drive the drivetrain
      * @return a command that resets the drivetrain odometry to the origin
      */
     public static Command resetOdometry(Drive drive) {
