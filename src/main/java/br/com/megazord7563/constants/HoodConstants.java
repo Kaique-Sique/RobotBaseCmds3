@@ -14,7 +14,7 @@ import org.wpilib.math.util.Units;
 
 /**
  * Constants and hardware configuration for the
- * {@link br.com.megazord7563.mechanisms.hood.Hood} mechanism.
+ * {@link br.com.megazord7563.mechanisms.shooter.hood.Hood} mechanism.
  *
  * <p>Values marked TODO are placeholders: measure or tune them on the real robot.
  */
@@ -55,21 +55,53 @@ public final class HoodConstants {
     /** Supply current limit for the hood motor in amps. */
     public static final double HOOD_SUPPLY_CURRENT_LIMIT_AMPS = 30.0;
 
-    /** Lateral (Y) offset of the intake model at the reference angle, in meters. Zero at 0 rad. */
+    // ------------------------------------------------------------------
+    // Homing
+    // ------------------------------------------------------------------
+
+    /** Angle the encoder is set to once the hood stalls against the hard stop, in radians. */
+    public static final double HOOD_HOMED_RAD = HOOD_MIN_ANGLE_RAD;
+
+    /**
+     * Constant open-loop output used while homing, in the range [-1.0, 1.0]. The sign must
+     * drive the hood toward the hard stop (negative if the stop is at the minimum angle).
+     * TODO: tune on the real robot; raise slowly if the hood does not move.
+     */
+    public static final double HOOD_HOMING_OUTPUT = -0.08;
+
+    /** Time after homing starts during which stall detection is ignored, in seconds. TODO: tune. */
+    public static final double HOOD_HOMING_SPINUP_TIME_SEC = 0.25;
+
+    /** Hood speed below which it is considered stalled, in rad/s. TODO: tune. */
+    public static final double HOOD_HOMING_VELOCITY_THRESHOLD_RAD_PER_SEC = 0.1;
+
+    /** Time the hood must stay stalled before the encoder is zeroed, in seconds. TODO: tune. */
+    public static final double HOOD_HOMING_SETTLE_TIME_SEC = 0.25;
+
+    // ------------------------------------------------------------------
+    // 3D model
+    // ------------------------------------------------------------------
+
+    /** Lateral (Y) offset of the hood model at the reference angle, in meters. */
     public static final double HOOD_REFERENCE_OFFSET_Y_METERS = -0.265;
 
-    /** Vertical (Z) offset of the intake model at the reference angle, in meters. Zero at 0 rad. */
+    /** Vertical (Z) offset of the hood model at the reference angle, in meters. */
     public static final double HOOD_REFERENCE_OFFSET_Z_METERS = 0.35;
+
+    public static final double HOOD_ROTATION_SIGN = -1;
+
+    /** Hood angle at which the 3D model was exported (its pose is {@code Pose3d.ZERO} there). */
+    public static final double HOOD_REFERENCE_ANGLE_RAD = Units.degreesToRadians(45.0);
+
+    // ------------------------------------------------------------------
+    // Control
+    // ------------------------------------------------------------------
 
     /**
      * Position gains in volts per radian of error (used by the simulation). The real motor
-     * receives the same gains converted to volts per rotation. 
+     * receives the same gains converted to volts per rotation.
      */
     public static final double HOOD_KP = 6.0;
     public static final double HOOD_KI = 0.0;
     public static final double HOOD_KD = 0.2;
-
-    public static final double HOOD_ROTATION_SIGN = -1;
-
-    public static final double HOOD_REFERENCE_ANGLE_RAD = Units.degreesToRadians(45.0);
 }

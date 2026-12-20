@@ -17,6 +17,7 @@ import org.wpilib.command3.StateMachine;
 import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.geometry.Rotation3d;
 import org.wpilib.math.geometry.Translation3d;
+import org.wpilib.math.util.Units;
 
 /**
  * Intake mechanism with a dual-roller stage and an articulated pivot arm.
@@ -81,6 +82,18 @@ public class Intake implements MechanismModel {
     private int transitionCount = 0;
     private SystemState systemState = SystemState.HOMING;
 
+    /** Timestamp (microseconds) of the last state entry. */
+    private long stateEnteredTimestamp = Logger.getTimestamp();
+
+    /** Last neutral mode commanded, for logging. */
+    private String neutralMode = "UNKNOWN";
+
+    /** Last pivot position goal commanded, in radians. */
+    private double pivotTargetRad = IntakeConstants.PIVOT_STOWED_RAD;
+
+    /** Last rollers velocity goal commanded, in rad/s. */
+    private double rollersTargetRadPerSec = 0.0;
+
     /**
      * Creates the intake and builds its state machine.
      *
@@ -136,19 +149,40 @@ public class Intake implements MechanismModel {
 
         io.updateInputs(inputs);
         Logger.processInputs("Intake", inputs);
+
+        // State
         Logger.recordOutput("Intake/WantedState", wantedState);
         Logger.recordOutput("Intake/SystemState", systemState);
+        Logger.recordOutput("Intake/TimeInStateSec", (Logger.getTimestamp() - stateEnteredTimestamp) * 1e-6);
         Logger.recordOutput("Intake/Enabled", RobotState.isEnabled());
         Logger.recordOutput("Intake/Homed", homed);
         Logger.recordOutput("Intake/StateMachineRunning", Scheduler.getDefault().isRunning(stateMachine));
+        Logger.recordOutput("Intake/NeutralMode", neutralMode);
+
+        // Pivot targets and tracking
+        double pivotRad = getPivotPositionRad();
+        Logger.recordOutput("Intake/PivotPositionDeg", Units.radiansToDegrees(pivotRad));
+        Logger.recordOutput("Intake/PivotTargetRad", pivotTargetRad);
+        Logger.recordOutput("Intake/PivotTargetDeg", Units.radiansToDegrees(pivotTargetRad));
+        Logger.recordOutput("Intake/PivotErrorRad", pivotRad - pivotTargetRad);
+        Logger.recordOutput("Intake/PivotErrorDeg", Units.radiansToDegrees(pivotRad - pivotTargetRad));
+        Logger.recordOutput("Intake/PivotAtGoal", isPivotAtGoal(pivotTargetRad));
         Logger.recordOutput("Intake/PivotAtStowed", isStowed());
         Logger.recordOutput("Intake/PivotAtDeployed", isPivotAtGoal(IntakeConstants.PIVOT_DEPLOYED_RAD));
-        Logger.recordOutput("Intake/PivotStowedErrorRad", inputs.pivotPositionRad - IntakeConstants.PIVOT_STOWED_RAD);
-        Logger.recordOutput("Intake/PivotDeployedErrorRad",
-                inputs.pivotPositionRad - IntakeConstants.PIVOT_DEPLOYED_RAD);
+        Logger.recordOutput("Intake/PivotStowedErrorRad", pivotRad - IntakeConstants.PIVOT_STOWED_RAD);
+        Logger.recordOutput("Intake/PivotDeployedErrorRad", pivotRad - IntakeConstants.PIVOT_DEPLOYED_RAD);
 
-        ReblitzMechanism3d.getInstance().setIntakePose3d(calculateIntakePose(getPivotPositionRad()));
-        ReblitzMechanism3d.getInstance().setHooperPose3d(calculateHooperPose(getPivotPositionRad()));
+        // Rollers target
+        Logger.recordOutput("Intake/RollersTargetRadPerSec", rollersTargetRadPerSec);
+
+        // 3D poses
+        Pose3d intakePose = calculateIntakePose(pivotRad);
+        Pose3d hooperPose = calculateHooperPose(pivotRad);
+        Logger.recordOutput("Intake/HopperDisplacementMeters", hooperDisplacementMeters);
+        Logger.recordOutput("Intake/Pose3d", intakePose);
+        Logger.recordOutput("Intake/HopperPose3d", hooperPose);
+        ReblitzMechanism3d.getInstance().setIntakePose3d(intakePose);
+        ReblitzMechanism3d.getInstance().setHooperPose3d(hooperPose);
     }
 
     /** Solves {@code offset = P - R(angle) * P} for the pivot point {@code P}. */
@@ -240,6 +274,7 @@ public class Intake implements MechanismModel {
             Logger.recordOutput("Intake/TransitionCount", ++transitionCount);
             System.out.println("[Intake] " + systemState + " -> " + state + " (wanted=" + wantedState + ")");
             systemState = state;
+            stateEnteredTimestamp = Logger.getTimestamp();
         });
         return s;
     }
@@ -281,7 +316,7 @@ public class Intake implements MechanismModel {
             long stalledSince = start;
             double setpointRad = inputs.pivotPositionRad;
 
-            io.setCoastControl();
+            setCoastMode();
             Logger.recordOutput("Intake/Event", "homingStart");
             Logger.recordOutput("Intake/Homing/Active", true);
 
@@ -297,6 +332,7 @@ public class Intake implements MechanismModel {
                 boolean moving = Math.abs(
                         inputs.pivotVelocityRadPerSec) >= IntakeConstants.PIVOT_HOMING_VELOCITY_THRESHOLD_RAD_PER_SEC;
                 Logger.recordOutput("Intake/ActiveCommand", "Intake Homing");
+                Logger.recordOutput("Intake/Homing/ElapsedSec", (now - start) * 1e-6);
                 Logger.recordOutput("Intake/Homing/SetpointRad", setpointRad);
                 Logger.recordOutput("Intake/Homing/SpinningUp", spinningUp);
                 Logger.recordOutput("Intake/Homing/Moving", moving);
@@ -308,11 +344,13 @@ public class Intake implements MechanismModel {
                 }
             }
 
-            io.setBrakeControl();
+            setBrakeMode();
             io.resetPivotPosition(IntakeConstants.PIVOT_HOMED_RAD);
             commandPivotPosition(IntakeConstants.PIVOT_HOMED_RAD);
             homed = true;
             Logger.recordOutput("Intake/Homing/Active", false);
+            Logger.recordOutput("Intake/Homing/ZeroedAtRad", IntakeConstants.PIVOT_HOMED_RAD);
+            Logger.recordOutput("Intake/Homing/DurationSec", (Logger.getTimestamp() - start) * 1e-6);
             Logger.recordOutput("Intake/Event", "homingDone");
             if (wantedState == WantedState.HOME) {
                 wantedState = WantedState.STOW;
@@ -351,8 +389,7 @@ public class Intake implements MechanismModel {
 
     /** Stops the pivot and rollers. */
     private void applyIdle() {
-        commandPivotOpenLoop(0.0);
-        commandRollersOpenLoop(0.0);
+        setCoastMode();
     }
 
     // ------------------------------------------------------------------
@@ -360,11 +397,14 @@ public class Intake implements MechanismModel {
     // ------------------------------------------------------------------
 
     private void commandPivotPosition(double positionRad) {
+        pivotTargetRad = positionRad;
         Logger.recordOutput("Intake/Setpoints/PivotMode", "POSITION");
         Logger.recordOutput("Intake/Setpoints/PivotPositionRad", positionRad);
+        Logger.recordOutput("Intake/Setpoints/PivotPositionDeg", Units.radiansToDegrees(positionRad));
         io.setPivotPosition(positionRad);
     }
 
+    @SuppressWarnings("unused")
     private void commandPivotOpenLoop(double output) {
         Logger.recordOutput("Intake/Setpoints/PivotMode", "OPEN_LOOP");
         Logger.recordOutput("Intake/Setpoints/PivotOpenLoop", output);
@@ -372,12 +412,14 @@ public class Intake implements MechanismModel {
     }
 
     private void commandRollersVelocity(double velocityRadPerSec) {
+        rollersTargetRadPerSec = velocityRadPerSec;
         Logger.recordOutput("Intake/Setpoints/RollersMode", "VELOCITY");
         Logger.recordOutput("Intake/Setpoints/RollersVelocityRadPerSec", velocityRadPerSec);
         io.setRollersVelocity(velocityRadPerSec);
     }
 
     private void commandRollersOpenLoop(double output) {
+        rollersTargetRadPerSec = 0.0;
         Logger.recordOutput("Intake/Setpoints/RollersMode", "OPEN_LOOP");
         Logger.recordOutput("Intake/Setpoints/RollersOpenLoop", output);
         io.setRollersOpenLoop(output);
@@ -389,8 +431,8 @@ public class Intake implements MechanismModel {
 
     /**
      * Returns the state machine command. Schedule it once (for example at robot
-     * init); it has no
-     * requirements of its own, so it cannot be used as a default command.
+     * init); it has no requirements of its own, so it cannot be used as a default
+     * command.
      */
     public Command getStateMachine() {
         return stateMachine;
@@ -447,11 +489,13 @@ public class Intake implements MechanismModel {
 
     /** Switches all intake motors to brake mode. */
     public void setBrakeMode() {
+        neutralMode = "BRAKE";
         io.setBrakeControl();
     }
 
     /** Switches all intake motors to coast mode. */
     public void setCoastMode() {
+        neutralMode = "COAST";
         io.setCoastControl();
     }
 }
