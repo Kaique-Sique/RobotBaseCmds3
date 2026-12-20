@@ -30,6 +30,10 @@ import br.com.megazord7563.mechanisms.feeder.Feeder;
 import br.com.megazord7563.mechanisms.feeder.FeederIO;
 import br.com.megazord7563.mechanisms.feeder.FeederIOSim;
 import br.com.megazord7563.mechanisms.feeder.FeederIOTalonFX;
+import br.com.megazord7563.mechanisms.launcher.Launcher;
+import br.com.megazord7563.mechanisms.launcher.LauncherIO;
+import br.com.megazord7563.mechanisms.launcher.LauncherIOSim;
+import br.com.megazord7563.mechanisms.launcher.LauncherIOTalonFX;
 import br.com.megazord7563.mechanisms.shooter.hood.Hood;
 import br.com.megazord7563.mechanisms.shooter.hood.HoodIO;
 import br.com.megazord7563.mechanisms.shooter.hood.HoodIOSim;
@@ -60,6 +64,9 @@ public final class Systems {
 
     /** Feeder mechanism. */
     private final Feeder feeder;
+
+    /** Launcher flywheel mechanism. */
+    private final Launcher launcher;
 
     /** Registered robot mechanisms. */
     private final ArrayList<MechanismModel> mechanisms = new ArrayList<>();
@@ -99,6 +106,7 @@ public final class Systems {
         intake = register(createIntake(currentMode));
         hood = register(createHood(currentMode));
         feeder = register(createFeeder(currentMode));
+        launcher = register(createLauncher(currentMode));
 
         // run() is NOT registered with the Scheduler here: a periodic callback is bound to the
         // robot mode/opmode scope active at construction and is silently removed when that scope
@@ -120,6 +128,7 @@ public final class Systems {
         this.intake = null;
         this.hood = null;
         this.feeder = null;
+        this.launcher = null;
         mechanisms.addAll(List.of(testMechanisms));
     }
 
@@ -196,6 +205,25 @@ public final class Systems {
     }
 
     /**
+     * Creates the launcher with the IO implementation that matches the robot mode.
+     *
+     * @param mode robot mode: real hardware, physics simulation or log replay
+     * @return the new launcher
+     */
+    private static Launcher createLauncher(Mode mode) {
+        return switch (mode) {
+            // Real robot: four Kraken X60 flywheel motors.
+            case REAL -> new Launcher(new LauncherIOTalonFX());
+
+            // Simulation: physics-based flywheel simulation with velocity PID.
+            case SIM -> new Launcher(new LauncherIOSim());
+
+            // Log replay: empty IO implementation.
+            case REPLAY -> new Launcher(new LauncherIO() {});
+        };
+    }
+
+    /**
      * Creates the hood with the IO implementation that matches the robot mode.
      *
      * @param mode robot mode: real hardware, physics simulation or log replay
@@ -260,6 +288,15 @@ public final class Systems {
      */
     public Feeder getFeeder() {
         return feeder;
+    }
+
+    /**
+     * Returns the robot launcher mechanism.
+     *
+     * @return the launcher mechanism
+     */
+    public Launcher getLauncher() {
+        return launcher;
     }
 
     /**
