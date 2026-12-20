@@ -48,15 +48,27 @@ public final class DriveConstants {
   public static final double WHEEL_RADIUS_MAX_VELOCITY = 0.25; // Rad/Sec
   public static final double WHEEL_RADIUS_RAMP_RATE = 0.05; // Rad/Sec^2
 
+    /**
+   * Maximum rate of change of the shaped joystick translation inputs, in normalized units per
+   * second. 4.0 means going from 0 to full stick in 0.25 s. Smaller values give a softer start
+   * and stop.
+   */
+  public static final double JOYSTICK_LINEAR_SLEW_RATE = 4.0;
+
+  /** Maximum rate of change of the shaped joystick rotation input, in normalized units/s. */
+  public static final double JOYSTICK_OMEGA_SLEW_RATE = 6.0;
+
 
   /** Driver speed presets, as a fraction of the maximum drive speed. */
   public enum DriveSpeedMode {
     /** 20% of the maximum speed, for precise movements. */
-    SLOW(0.2),
+    SLOW(0.3),
     /** 40% of the maximum speed. */
-    FAST(0.4),
+    FAST(0.5),
     /** 60% of the maximum speed, the highest preset available to the driver. */
-    MAX(0.6);
+    MAX(0.65),
+    /** 30% of the maximum speed, for better acurracy on shoot */
+    SHOOTING(0.2);
 
     private final double speedMultiplier;
 

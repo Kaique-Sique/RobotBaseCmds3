@@ -19,7 +19,10 @@ import org.littletonrobotics.junction.wpilog.WPILOGWriter;
 import org.wpilib.command3.Scheduler;
 import org.wpilib.command3.button.CommandGamepad;
 
+import br.com.megazord7563.lib.ShootCalculator;
 import br.com.megazord7563.mechanisms.drive.Drive;
+import br.com.megazord7563.mechanisms.intake.Intake;
+import br.com.megazord7563.mechanisms.shooter.hood.Hood;
 
 /**
  * Main robot class responsible for initializing and coordinating
@@ -40,6 +43,8 @@ public class Robot extends LoggedOpModeRobot {
      */
     public final Systems systems;
     public final Drive drive;
+    public final Intake intake;
+    public final Hood hood;
 
     /**
      * Constructs the robot and initializes its systems.
@@ -57,6 +62,8 @@ public class Robot extends LoggedOpModeRobot {
 
         systems = Systems.getInstance();
         drive = systems.getDrive();
+        intake = systems.getIntake();
+        hood = systems.getHood();
     }
 
     /**
@@ -100,10 +107,19 @@ public class Robot extends LoggedOpModeRobot {
     @Override
     public void robotPeriodic() {
 
+        // Run mechanism periodic/lifecycle callbacks (not tied to any scheduler scope).
+        systems.run();
+
         // Execute the command scheduler.
         Scheduler.getDefault().run();
 
         // Update robot state logging.
         States.getInstance().log();
+
+        // Update Mechinisms 3d logging
+        ReblitzMechanism3d.getInstance().log();
+
+        // Calculate Shoot
+        ShootCalculator.getInstance().calculateMovingShot();
     }
 }

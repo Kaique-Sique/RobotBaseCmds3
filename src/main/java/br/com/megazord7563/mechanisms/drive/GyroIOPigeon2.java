@@ -16,6 +16,7 @@ import br.com.megazord7563.constants.TunerConstants;
 
 import java.util.Queue;
 
+import static com.team254.lib.drivers.Phoenix6Util.checkErrorAndRetry;
 import static org.wpilib.math.util.Units.*;
 
 import org.wpilib.math.geometry.Rotation2d;
@@ -33,15 +34,16 @@ public class GyroIOPigeon2 implements GyroIO {
 
   public GyroIOPigeon2() {
     if (TunerConstants.DrivetrainConstants.Pigeon2Configs != null) {
-      pigeon.getConfigurator().apply(TunerConstants.DrivetrainConstants.Pigeon2Configs);
+      checkErrorAndRetry(
+          () -> pigeon.getConfigurator().apply(TunerConstants.DrivetrainConstants.Pigeon2Configs));
     } else {
-      pigeon.getConfigurator().apply(new Pigeon2Configuration());
+      checkErrorAndRetry(() -> pigeon.getConfigurator().apply(new Pigeon2Configuration()));
     }
 
-    pigeon.getConfigurator().setYaw(0.0);
-    yaw.setUpdateFrequency(Drive.ODOMETRY_FREQUENCY);
-    yawVelocity.setUpdateFrequency(50.0);
-    pigeon.optimizeBusUtilization();
+    checkErrorAndRetry(() -> pigeon.getConfigurator().setYaw(0.0));
+    checkErrorAndRetry(() -> yaw.setUpdateFrequency(Drive.ODOMETRY_FREQUENCY));
+    checkErrorAndRetry(() -> yawVelocity.setUpdateFrequency(50.0));
+    checkErrorAndRetry(() -> pigeon.optimizeBusUtilization());
     yawTimestampQueue = PhoenixOdometryThread.getInstance().makeTimestampQueue();
     yawPositionQueue = PhoenixOdometryThread.getInstance().registerSignal(yaw.clone());
   }

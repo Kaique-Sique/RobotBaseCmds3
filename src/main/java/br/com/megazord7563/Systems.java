@@ -9,7 +9,6 @@ package br.com.megazord7563;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.wpilib.command3.Scheduler;
 
 import br.com.megazord7563.constants.RobotConstants;
 import br.com.megazord7563.constants.RobotConstants.Mode;
@@ -23,6 +22,14 @@ import br.com.megazord7563.mechanisms.drive.GyroIOPigeon2;
 import br.com.megazord7563.mechanisms.drive.ModuleIO;
 import br.com.megazord7563.mechanisms.drive.ModuleIOSim;
 import br.com.megazord7563.mechanisms.drive.ModuleIOTalonFX;
+import br.com.megazord7563.mechanisms.intake.Intake;
+import br.com.megazord7563.mechanisms.intake.IntakeIO;
+import br.com.megazord7563.mechanisms.intake.IntakeIOSim;
+import br.com.megazord7563.mechanisms.intake.IntakeIOTalonFX;
+import br.com.megazord7563.mechanisms.shooter.hood.Hood;
+import br.com.megazord7563.mechanisms.shooter.hood.HoodIO;
+import br.com.megazord7563.mechanisms.shooter.hood.HoodIOSim;
+import br.com.megazord7563.mechanisms.shooter.hood.HoodIOTalonFX;
 
 /**
  * Container responsible for constructing, registering and managing robot mechanisms.
@@ -40,6 +47,12 @@ public final class Systems {
 
     /** Swerve drive mechanism. */
     private final Drive drive;
+
+    /** Intake mechanism. */
+    private final Intake intake;
+
+    /** Hood mechanism. */
+    private final Hood hood;
 
     /** Registered robot mechanisms. */
     private final ArrayList<MechanismModel> mechanisms = new ArrayList<>();
@@ -76,14 +89,19 @@ public final class Systems {
         simulation = currentMode == Mode.SIM;
 
         drive = register(createDrive(currentMode));
+        intake = register(createIntake(currentMode));
+        hood = register(createHood(currentMode));
 
-        // Register the system periodic callback.
-        Scheduler.getDefault().addPeriodic(this::run);
+        // run() is NOT registered with the Scheduler here: a periodic callback is bound to the
+        // robot mode/opmode scope active at construction and is silently removed when that scope
+        // ends. Robot.robotPeriodic() calls run() directly instead. The intake state machine is
+        // scheduled by Intake.periodic() while the robot is enabled.
     }
 
     /**
      * Creates an instance with only the given mechanisms, without hardware or scheduler
-     * registration. Used by unit tests; {@link #getDrive()} returns {@code null}.
+     * registration. Used by unit tests; {@link #getDrive()}, {@link #getIntake()} and {@link #getHood()} return
+     * {@code null}.
      *
      * @param simulation whether to run simulation callbacks
      * @param testMechanisms mechanisms to register
@@ -91,6 +109,8 @@ public final class Systems {
     Systems(boolean simulation, MechanismModel... testMechanisms) {
         this.simulation = simulation;
         this.drive = null;
+        this.intake = null;
+        this.hood = null;
         mechanisms.addAll(List.of(testMechanisms));
     }
 
@@ -129,6 +149,44 @@ public final class Systems {
     }
 
     /**
+     * Creates the intake with the IO implementation that matches the robot mode.
+     *
+     * @param mode robot mode: real hardware, physics simulation or log replay
+     * @return the new intake
+     */
+    private static Intake createIntake(Mode mode) {
+        return switch (mode) {
+            // Real robot: Kraken X60 hardware IO.
+            case REAL -> new Intake(new IntakeIOTalonFX());
+
+            // Simulation: physics-based IO.
+            case SIM -> new Intake(new IntakeIOSim());
+
+            // Log replay: empty IO implementation.
+            case REPLAY -> new Intake(new IntakeIO() {});
+        };
+    }
+
+    /**
+     * Creates the hood with the IO implementation that matches the robot mode.
+     *
+     * @param mode robot mode: real hardware, physics simulation or log replay
+     * @return the new hood
+     */
+    private static Hood createHood(Mode mode) {
+        return switch (mode) {
+            // Real robot: Kraken X44 hardware IO.
+            case REAL -> new Hood(new HoodIOTalonFX());
+
+            // Simulation: physics-based IO.
+            case SIM -> new Hood(new HoodIOSim());
+
+            // Log replay: empty IO implementation.
+            case REPLAY -> new Hood(new HoodIO() {});
+        };
+    }
+
+    /**
      * Registers a mechanism in the system.
      *
      * @param <T> the mechanism type
@@ -147,6 +205,24 @@ public final class Systems {
      */
     public Drive getDrive() {
         return drive;
+    }
+
+    /**
+     * Returns the robot intake mechanism.
+     *
+     * @return the intake mechanism
+     */
+    public Intake getIntake() {
+        return intake;
+    }
+
+    /**
+     * Returns the robot hood mechanism.
+     *
+     * @return the hood mechanism
+     */
+    public Hood getHood() {
+        return hood;
     }
 
     /**

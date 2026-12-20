@@ -3,43 +3,61 @@ package com.team254.lib.drivers;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.controls.Follower;
 import com.ctre.phoenix6.hardware.TalonFX;
-import com.ctre.phoenix6.signals.*;
+import com.ctre.phoenix6.signals.ForwardLimitSourceValue;
+import com.ctre.phoenix6.signals.ForwardLimitTypeValue;
+import com.ctre.phoenix6.signals.FeedbackSensorSourceValue;
+import com.ctre.phoenix6.signals.InvertedValue;
+import com.ctre.phoenix6.signals.MotorAlignmentValue;
+import com.ctre.phoenix6.signals.NeutralModeValue;
+import com.ctre.phoenix6.signals.ReverseLimitSourceValue;
+import com.ctre.phoenix6.signals.ReverseLimitTypeValue;
 
 /**
- * Creates CANTalon objects and configures all the parameters we care about to
- * factory defaults. Closed-loop and sensor
- * parameters are not set, as these are expected to be set by the application.
+ * Creates TalonFX objects and configures all the parameters we care about to factory defaults.
+ * Closed-loop and sensor parameters are not set, as these are expected to be set by the
+ * application.
  */
 public class TalonFXFactory {
 
-    public static NeutralModeValue NEUTRAL_MODE = NeutralModeValue.Coast;
-    public static InvertedValue INVERT_VALUE = InvertedValue.CounterClockwise_Positive;
-    public static double NEUTRAL_DEADBAND = 0.04;
+    public static final NeutralModeValue NEUTRAL_MODE = NeutralModeValue.Coast;
+    public static final InvertedValue INVERT_VALUE = InvertedValue.CounterClockwise_Positive;
+    public static final double NEUTRAL_DEADBAND = 0.04;
 
-    // create a CANTalon with the default (out of the box) configuration
+    private TalonFXFactory() {}
+
+    /** Creates a TalonFX with the default (out of the box) configuration applied. */
     public static TalonFX createDefaultTalon(CanDeviceId id) {
         return createDefaultTalon(id, true);
     }
 
-    public static TalonFX createDefaultTalon(CanDeviceId id, boolean trigger_config) {
+    /** Creates a TalonFX, optionally applying the default configuration. */
+    public static TalonFX createDefaultTalon(CanDeviceId id, boolean applyDefaultConfig) {
         var talon = createTalon(id);
-        if (trigger_config) {
+        if (applyDefaultConfig) {
             TalonUtil.applyAndCheckConfiguration(talon, getDefaultConfig());
         }
         return talon;
     }
 
-    public static TalonFX createPermanentFollowerTalon(CanDeviceId follower_id, CanDeviceId main_id,
-            boolean opposeMasterDirection) {
-        if (!follower_id.getBus().equals(main_id.getBus())) {
-            throw new RuntimeException("Main and Follower Talons must be on the same CAN bus");
+    /**
+     * Creates a TalonFX permanently following {@code leader} with the given alignment.
+     *
+     * @throws IllegalArgumentException if the leader and follower are on different CAN buses
+     */
+    public static TalonFX createPermanentFollowerTalon(
+            CanDeviceId followerId, TalonFX leader, MotorAlignmentValue alignment) {
+        if (!followerId.getBus().equals(leader.getNetwork())) {
+            throw new IllegalArgumentException(
+                    "Main and Follower Talons must be on the same CAN bus");
         }
-        final TalonFX talon = createTalon(follower_id);
-        talon.setControl(new Follower(main_id.getDeviceNumber(),
-                opposeMasterDirection ? MotorAlignmentValue.Opposed : MotorAlignmentValue.Aligned));
+        final TalonFX talon = createTalon(followerId);
+        Phoenix6Util.checkError(
+                talon.setControl(new Follower(leader.getDeviceID(), alignment)),
+                "Failed to set permanent follower control on TalonFX " + followerId.getDeviceNumber());
         return talon;
     }
 
+    /** Returns a configuration with factory-default values for everything we care about. */
     public static TalonFXConfiguration getDefaultConfig() {
         TalonFXConfiguration config = new TalonFXConfiguration();
 
@@ -78,7 +96,6 @@ public class TalonFXFactory {
     private static TalonFX createTalon(CanDeviceId id) {
         TalonFX talon = new TalonFX(id.getDeviceNumber(), id.getBus());
         talon.clearStickyFaults();
-
         return talon;
     }
 }

@@ -10,16 +10,17 @@ import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Transform2d;
 import org.wpilib.math.geometry.Translation2d;
-import org.wpilib.math.util.MathUtil;
-
-import static br.com.megazord7563.constants.RobotConstants.*;
 
 public class JoystickUtil {
     private JoystickUtil(){}
 
+    /**
+     * Converts joystick x/y inputs into a translation vector.
+     *
+     * <p>The deadband is NOT applied here: the caller must apply it to each axis before calling.
+     */
     public static Translation2d getLinearVelocityFromJoysticks(double x, double y) {
-        // Apply deadband
-        double linearMagnitude = MathUtil.applyDeadband(Math.hypot(x, y), DEADBAND);
+        double linearMagnitude = Math.hypot(x, y);
         Rotation2d linearDirection = new Rotation2d(Math.atan2(y, x));
 
         // Square magnitude for more precise control
