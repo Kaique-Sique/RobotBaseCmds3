@@ -26,6 +26,10 @@ import br.com.megazord7563.mechanisms.intake.Intake;
 import br.com.megazord7563.mechanisms.intake.IntakeIO;
 import br.com.megazord7563.mechanisms.intake.IntakeIOSim;
 import br.com.megazord7563.mechanisms.intake.IntakeIOTalonFX;
+import br.com.megazord7563.mechanisms.feeder.Feeder;
+import br.com.megazord7563.mechanisms.feeder.FeederIO;
+import br.com.megazord7563.mechanisms.feeder.FeederIOSim;
+import br.com.megazord7563.mechanisms.feeder.FeederIOTalonFX;
 import br.com.megazord7563.mechanisms.shooter.hood.Hood;
 import br.com.megazord7563.mechanisms.shooter.hood.HoodIO;
 import br.com.megazord7563.mechanisms.shooter.hood.HoodIOSim;
@@ -53,6 +57,9 @@ public final class Systems {
 
     /** Hood mechanism. */
     private final Hood hood;
+
+    /** Feeder mechanism. */
+    private final Feeder feeder;
 
     /** Registered robot mechanisms. */
     private final ArrayList<MechanismModel> mechanisms = new ArrayList<>();
@@ -91,6 +98,7 @@ public final class Systems {
         drive = register(createDrive(currentMode));
         intake = register(createIntake(currentMode));
         hood = register(createHood(currentMode));
+        feeder = register(createFeeder(currentMode));
 
         // run() is NOT registered with the Scheduler here: a periodic callback is bound to the
         // robot mode/opmode scope active at construction and is silently removed when that scope
@@ -111,6 +119,7 @@ public final class Systems {
         this.drive = null;
         this.intake = null;
         this.hood = null;
+        this.feeder = null;
         mechanisms.addAll(List.of(testMechanisms));
     }
 
@@ -164,6 +173,25 @@ public final class Systems {
 
             // Log replay: empty IO implementation.
             case REPLAY -> new Intake(new IntakeIO() {});
+        };
+    }
+
+    /**
+     * Creates the feeder with the IO implementation that matches the robot mode.
+     *
+     * @param mode robot mode: real hardware, physics simulation or log replay
+     * @return the new feeder
+     */
+    private static Feeder createFeeder(Mode mode) {
+        return switch (mode) {
+            // Real robot: three Kraken X60 motors.
+            case REAL -> new Feeder(new FeederIOTalonFX());
+
+            // Simulation: physics-based roller simulation.
+            case SIM -> new Feeder(new FeederIOSim());
+
+            // Log replay: empty IO implementation.
+            case REPLAY -> new Feeder(new FeederIO() {});
         };
     }
 
@@ -223,6 +251,15 @@ public final class Systems {
      */
     public Hood getHood() {
         return hood;
+    }
+
+    /**
+     * Returns the robot feeder mechanism.
+     *
+     * @return the feeder mechanism
+     */
+    public Feeder getFeeder() {
+        return feeder;
     }
 
     /**
