@@ -62,11 +62,13 @@ public final class DriveConstants {
   /** Driver speed presets, as a fraction of the maximum drive speed. */
   public enum DriveSpeedMode {
     /** 20% of the maximum speed, for precise movements. */
-    SLOW(0.2),
+    SLOW(0.3),
     /** 40% of the maximum speed. */
-    FAST(0.4),
+    FAST(0.5),
     /** 60% of the maximum speed, the highest preset available to the driver. */
-    MAX(0.6);
+    MAX(0.65),
+    /** 30% of the maximum speed, for better acurracy on shoot */
+    SHOOTING(0.2);
 
     private final double speedMultiplier;
 

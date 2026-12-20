@@ -65,17 +65,13 @@ public final class HoodConstants {
     /**
      * Constant open-loop output used while homing, in the range [-1.0, 1.0]. The sign must
      * drive the hood toward the hard stop (negative if the stop is at the minimum angle).
-     * TODO: tune on the real robot; raise slowly if the hood does not move.
      */
     public static final double HOOD_HOMING_OUTPUT = -0.08;
 
-    /** Time after homing starts during which stall detection is ignored, in seconds. TODO: tune. */
     public static final double HOOD_HOMING_SPINUP_TIME_SEC = 0.25;
 
-    /** Hood speed below which it is considered stalled, in rad/s. TODO: tune. */
     public static final double HOOD_HOMING_VELOCITY_THRESHOLD_RAD_PER_SEC = 0.1;
 
-    /** Time the hood must stay stalled before the encoder is zeroed, in seconds. TODO: tune. */
     public static final double HOOD_HOMING_SETTLE_TIME_SEC = 0.25;
 
     // ------------------------------------------------------------------

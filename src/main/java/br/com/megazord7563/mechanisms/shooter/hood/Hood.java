@@ -8,6 +8,7 @@ package br.com.megazord7563.mechanisms.shooter.hood;
 
 import br.com.megazord7563.ReblitzMechanism3d;
 import br.com.megazord7563.constants.HoodConstants;
+import br.com.megazord7563.lib.ShootCalculator;
 import br.com.megazord7563.lib.framework.MechanismModel;
 
 import org.littletonrobotics.junction.Logger;
@@ -30,8 +31,14 @@ import org.wpilib.math.util.Units;
  * and the other states are only reachable once homing has completed.
  *
  * <p>
+ * Homing cannot be interrupted by any request. When it finishes, the wanted
+ * state is always reset to {@link WantedState#IDLE} and the machine goes to
+ * {@link SystemState#IDLE}.
+ *
+ * <p>
  * The position used by {@link SystemState#HOLDING_POSITION} is set with
- * {@link #setTargetPosition(double)}.
+ * {@link #setTargetPosition(double)}. The position used by
+ * {@link SystemState#SHOOTING} comes from the shooting calculation.
  */
 public class Hood implements MechanismModel {
     /** States that other subsystems and commands can request. */
@@ -39,19 +46,22 @@ public class Hood implements MechanismModel {
         /** Stop the motor (coast). */
         IDLE,
         /**
-         * Re-run the homing routine; automatically becomes {@link #HOLD_POSITION}
-         * when finished.
+         * Re-run the homing routine; when finished the wanted state is always set
+         * to {@link #IDLE} and the machine goes to IDLE.
          */
         HOME,
         /** Hold the last position requested with {@link Hood#setTargetPosition}. */
-        HOLD_POSITION
+        HOLD_POSITION,
+        /** Position the hood using the shooting calculation. */
+        SHOOTING
     }
 
     /** States the mechanism is actually executing, logged for debugging. */
     public enum SystemState {
         IDLE,
         HOMING,
-        HOLDING_POSITION
+        HOLDING_POSITION,
+        SHOOTING
     }
 
     private final HoodIO io;
@@ -59,7 +69,7 @@ public class Hood implements MechanismModel {
     private final StateMachine stateMachine = new StateMachine("Hood");
     private static final Translation3d HOOD_PIVOT = computePivot();
 
-    private WantedState wantedState = WantedState.HOLD_POSITION;
+    private WantedState wantedState = WantedState.IDLE;
     private int transitionCount = 0;
     private SystemState systemState = SystemState.HOMING;
 
@@ -77,6 +87,9 @@ public class Hood implements MechanismModel {
     /** Last position goal requested, in radians. */
     private double targetPositionRad = HoodConstants.HOOD_MIN_ANGLE_RAD;
 
+    /** Hood angle (radians) computed for shooting, used by {@link SystemState#SHOOTING}. */
+    private double shootingTargetPositionRad = HoodConstants.HOOD_MIN_ANGLE_RAD;
+
     /**
      * Creates the hood and builds its state machine.
      *
@@ -90,15 +103,17 @@ public class Hood implements MechanismModel {
         var idle = addState(SystemState.IDLE, loopCommand("Hood Idle", this::applyIdle));
         var holdPosition = addState(SystemState.HOLDING_POSITION,
                 loopCommand("Hood Hold Position", this::applyHoldPosition));
+        var shooting = addState(SystemState.SHOOTING,
+                loopCommand("Hood Shooting", this::applyShooting));
 
-        // 2. Homing finishes on its own, then hands off to whichever state is wanted.
-        homing.switchTo(idle).whenCompleteAnd(() -> wantedState == WantedState.IDLE);
-        homing.switchTo(holdPosition).whenCompleteAnd(() -> wantedState == WantedState.HOLD_POSITION);
+        // 2. Homing finishes on its own and ALWAYS goes to IDLE.
+        homing.switchTo(idle).whenCompleteAnd(() -> true);
 
-        // 3. Requests that can interrupt the current state.
-        bind(homing, WantedState.HOME, idle, holdPosition);
-        bind(idle, WantedState.IDLE, holdPosition, homing);
-        bind(holdPosition, WantedState.HOLD_POSITION, idle, homing);
+        // 3. Requests that can interrupt the current state (HOMING is never a source).
+        bind(homing, WantedState.HOME, idle, holdPosition, shooting);
+        bind(idle, WantedState.IDLE, holdPosition, shooting, homing);
+        bind(holdPosition, WantedState.HOLD_POSITION, idle, shooting);
+        bind(shooting, WantedState.SHOOTING, idle, holdPosition);
 
         stateMachine.setInitialState(homing);
     }
@@ -146,13 +161,14 @@ public class Hood implements MechanismModel {
      * Builds the homing command: drives the hood toward the hard stop with a low
      * constant open-loop output, waits until it stalls, then zeroes the encoder.
      * The command finishes by itself, which triggers the transition out of
-     * {@link SystemState#HOMING}.
+     * {@link SystemState#HOMING} (always to {@link SystemState#IDLE}).
      */
     private Command homingCommand() {
         return run(coroutine -> {
             // Already homed (e.g. the machine restarted after a disable): finish right
             // away.
             if (homed) {
+                finishHoming();
                 return;
             }
 
@@ -193,11 +209,14 @@ public class Hood implements MechanismModel {
             Logger.recordOutput("Hood/Homing/ZeroedAtRad", HoodConstants.HOOD_HOMED_RAD);
             Logger.recordOutput("Hood/Homing/DurationSec", (Logger.getTimestamp() - start) * 1e-6);
             Logger.recordOutput("Hood/Event", "homingDone");
-            if (wantedState == WantedState.HOME) {
-                wantedState = WantedState.HOLD_POSITION;
-            }
+            finishHoming();
         })
                 .named("Hood Homing");
+    }
+
+    /** After homing the wanted state is always IDLE, whatever was requested before. */
+    private void finishHoming() {
+        wantedState = WantedState.IDLE;
     }
 
     // ------------------------------------------------------------------
@@ -212,6 +231,18 @@ public class Hood implements MechanismModel {
     /** Holds the hood at the last requested target position. */
     private void applyHoldPosition() {
         commandPosition(targetPositionRad);
+    }
+
+    /** Positions the hood for shooting. */
+    private void applyShooting() {
+        shootingTargetPositionRad = ShootCalculator.getInstance().getHoodAngleRad();
+
+        double clamped = Math.clamp(
+                shootingTargetPositionRad,
+                HoodConstants.HOOD_MIN_ANGLE_RAD,
+                HoodConstants.HOOD_MAX_ANGLE_RAD);
+        Logger.recordOutput("Hood/ShootingTargetRad", clamped);
+        commandPosition(clamped);
     }
 
     // ------------------------------------------------------------------
@@ -263,6 +294,7 @@ public class Hood implements MechanismModel {
         Logger.recordOutput("Hood/PositionDeg", Units.radiansToDegrees(positionRad));
         Logger.recordOutput("Hood/TargetPositionRad", targetPositionRad);
         Logger.recordOutput("Hood/TargetPositionDeg", Units.radiansToDegrees(targetPositionRad));
+        Logger.recordOutput("Hood/ShootingTargetPositionRad", shootingTargetPositionRad);
         Logger.recordOutput("Hood/PositionErrorRad", positionRad - targetPositionRad);
         Logger.recordOutput("Hood/PositionErrorDeg", Units.radiansToDegrees(positionRad - targetPositionRad));
         Logger.recordOutput("Hood/AtGoal", isAtGoal());
@@ -371,6 +403,11 @@ public class Hood implements MechanismModel {
     /** Returns the last position goal requested, in radians. */
     public double getTargetPositionRad() {
         return targetPositionRad;
+    }
+
+    /** Returns the hood angle computed for shooting, in radians. */
+    public double getShootingTargetPositionRad() {
+        return shootingTargetPositionRad;
     }
 
     /**

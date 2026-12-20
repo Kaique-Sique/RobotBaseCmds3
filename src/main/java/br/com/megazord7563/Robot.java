@@ -19,6 +19,7 @@ import org.littletonrobotics.junction.wpilog.WPILOGWriter;
 import org.wpilib.command3.Scheduler;
 import org.wpilib.command3.button.CommandGamepad;
 
+import br.com.megazord7563.lib.ShootCalculator;
 import br.com.megazord7563.mechanisms.drive.Drive;
 import br.com.megazord7563.mechanisms.intake.Intake;
 import br.com.megazord7563.mechanisms.shooter.hood.Hood;
@@ -117,5 +118,8 @@ public class Robot extends LoggedOpModeRobot {
 
         // Update Mechinisms 3d logging
         ReblitzMechanism3d.getInstance().log();
+
+        // Calculate Shoot
+        ShootCalculator.getInstance().calculateMovingShot();
     }
 }
