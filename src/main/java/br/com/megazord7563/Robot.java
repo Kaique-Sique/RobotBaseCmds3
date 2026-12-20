@@ -22,6 +22,7 @@ import org.wpilib.command3.button.CommandGamepad;
 import br.com.megazord7563.lib.ShootCalculator;
 import br.com.megazord7563.mechanisms.drive.Drive;
 import br.com.megazord7563.mechanisms.intake.Intake;
+import br.com.megazord7563.mechanisms.feeder.Feeder;
 import br.com.megazord7563.mechanisms.shooter.hood.Hood;
 
 /**
@@ -45,6 +46,7 @@ public class Robot extends LoggedOpModeRobot {
     public final Drive drive;
     public final Intake intake;
     public final Hood hood;
+    public final Feeder feeder;
 
     /**
      * Constructs the robot and initializes its systems.
@@ -64,6 +66,7 @@ public class Robot extends LoggedOpModeRobot {
         drive = systems.getDrive();
         intake = systems.getIntake();
         hood = systems.getHood();
+        feeder = systems.getFeeder();
     }
 
     /**
