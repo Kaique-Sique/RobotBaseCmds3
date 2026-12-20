@@ -110,8 +110,8 @@ public final class Systems {
 
         // run() is NOT registered with the Scheduler here: a periodic callback is bound to the
         // robot mode/opmode scope active at construction and is silently removed when that scope
-        // ends. Robot.robotPeriodic() calls run() directly instead. The intake state machine is
-        // scheduled by Intake.periodic() while the robot is enabled.
+        // ends. Robot.robotPeriodic() calls run() directly instead. Mechanism state machines are
+        // scheduled by their periodic() methods while the robot is enabled.
     }
 
     /**
